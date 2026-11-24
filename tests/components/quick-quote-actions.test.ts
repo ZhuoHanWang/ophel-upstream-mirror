@@ -37,6 +37,14 @@ vi.mock("~utils/toast", () => ({ showToast: vi.fn() }))
 
 let root: Root | null = null
 
+const getActionButton = (label: string) => {
+  const button = Array.from(
+    document.querySelectorAll<HTMLButtonElement>(".gh-quick-quote-popover button"),
+  ).find((element) => Array.from(element.children).some((child) => child.textContent === label))
+  expect(button).toBeDefined()
+  return button!
+}
+
 const fixture = async () => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   document.body.innerHTML =
@@ -102,7 +110,7 @@ const fixture = async () => {
   }
   const clickQuote = async () => {
     await act(async () => {
-      document.querySelector<HTMLButtonElement>('button[title="quickQuoteQuote"]')!.click()
+      getActionButton("quickQuoteQuote").click()
       await Promise.resolve()
     })
   }
@@ -287,9 +295,7 @@ it("reuses the precomputed anchor for a prompt chain", async () => {
   await act(async () => f.frames[0](performance.now()))
   expect(anchor).toHaveBeenCalledTimes(1)
 
-  await act(async () =>
-    document.querySelector<HTMLButtonElement>('button[title="test-chain"]')!.click(),
-  )
+  await act(async () => getActionButton("test-chain").click())
   expect(anchor).toHaveBeenCalledTimes(1)
   expect(document.querySelector(".gh-quick-quote-queue-gate")).not.toBeNull()
 })
@@ -328,7 +334,7 @@ it.each(["quote", "chain"])("preserves the editor caret after inserting a %s", a
   if (action === "quote") await f.clickQuote()
   else {
     await act(async () => {
-      document.querySelector<HTMLButtonElement>('button[title="insert-chain"]')!.click()
+      getActionButton("insert-chain").click()
       await Promise.resolve()
     })
   }

@@ -2,10 +2,13 @@ import { type SiteAdapter } from "~adapters/base"
 import { NOTIFICATION_SOUND_PRESETS } from "~constants"
 import { platform } from "~platform"
 import {
+  GEMINI_NATIVE_TAB_TITLE_ATTR,
+  GEMINI_NATIVE_TAB_TITLE_PATH_ATTR,
   forgetStaleManagedTabTitle,
   forgetManagedTabTitle,
   formatManagedTabTitle,
   getRememberedManagedTabTitle,
+  getRememberedStaleManagedTabTitle,
   normalizeConversationTitle,
   rememberStaleManagedTabTitle,
   rememberManagedTabTitle,
@@ -16,15 +19,18 @@ import { t } from "~utils/i18n"
 import {
   EVENT_MONITOR_COMPLETE,
   EVENT_MONITOR_INIT,
+  EVENT_MONITOR_READY,
   EVENT_MONITOR_START,
   type MonitorEventPayload,
 } from "~utils/messaging"
 import { type Settings } from "~utils/storage"
+import { showToast } from "~utils/toast"
 
 import { CompletionTracker } from "./completion-tracker"
 
 const BACKGROUND_IDLE_TITLE_UPDATE_INTERVAL_MS = 15_000
 const DEFAULT_RENAME_INTERVAL_SECONDS = 5
+const NATIVE_TAB_TITLE_ATTR = "data-ophel-native-tab-title"
 const COMPLETION_IGNORED_SELECTOR = [
   "input",
   "textarea",
@@ -52,7 +58,10 @@ const isIgnoredCompletionMutation = (mutation: MutationRecord): boolean => {
 export class TabManager {
   private adapter: SiteAdapter
   private settings: Settings["tab"]
+  // 是否在接管标签页标题（自动重命名或隐私模式）
   private isRunning = false
+  // 生成检测是否已启用：通知、提示音、窗口置顶都依赖它，与是否接管标题无关
+  private isTrackingGeneration = false
   private intervalId: ReturnType<typeof setTimeout> | null = null
   private titleObserver: MutationObserver | null = null
   private expectedTitle: string | null = null
@@ -102,7 +111,7 @@ export class TabManager {
   private boundBlurHandler: () => void
   private readonly handleTitleUpdateTimer = () => {
     this.intervalId = null
-    if (!this.isRunning) return
+    if (!this.shouldRunUpdateLoop()) return
 
     this.updateTabName()
     this.scheduleNextTitleUpdate()
@@ -153,11 +162,15 @@ export class TabManager {
       this.stopNotificationPlayback()
     }
 
-    if (this.settings.autoRename && !this.isRunning) {
+    const shouldManageTitle = this.settings.autoRename || this.settings.privacyMode
+    if (shouldManageTitle && !this.isRunning) {
       this.start()
-    } else if (!this.settings.autoRename && this.isRunning) {
+    } else if (!shouldManageTitle && this.isRunning) {
       this.stop()
     }
+
+    // 通知与窗口置顶开关同样决定更新循环是否需要运行
+    this.syncUpdateLoop()
 
     // 如果检测频率变化且正在运行，更新间隔
     if (this.isRunning && oldInterval !== this.settings.renameInterval) {
@@ -170,48 +183,41 @@ export class TabManager {
     }
   }
 
+  /** 启用生成检测；自动重命名或隐私模式开启时接管标签页标题 */
   start() {
-    if (!this.settings.autoRename) return
-    if (this.isRunning) return
-
-    // 检查适配器是否支持标签页重命名
-    if (this.adapter.supportsTabRename && !this.adapter.supportsTabRename()) {
-      return
+    if (!this.isTrackingGeneration) {
+      this.isTrackingGeneration = true
+      this.startCompletionTracking()
+      this.postMonitorInit()
     }
 
-    this.isRunning = true
-    this.startCompletionTracking()
-    this.startTitleObserver()
-
-    this.updateTabName()
-
-    // 定时更新标签页标题（使用可配置的检测频率，后台空闲时自动降频）
-    this.startTitleUpdateLoop()
-
-    // Init Monitor
-    const config = this.adapter.getNetworkMonitorConfig
-      ? this.adapter.getNetworkMonitorConfig()
-      : null
-    if (config) {
-      window.postMessage(
-        {
-          type: EVENT_MONITOR_INIT,
-          payload: {
-            urlPatterns: config.urlPatterns,
-            urlPathEndsWith: config.urlPathEndsWith,
-            silenceThreshold: config.silenceThreshold,
-            requestBodyRules: config.requestBodyRules,
-          },
-        },
-        "*",
-      )
-    }
+    this.startTitleManagement()
+    this.syncUpdateLoop()
   }
 
+  /** 停止接管标签页标题；生成检测与通知照常运行，随 destroy 一起停止 */
   stop() {
     if (!this.isRunning) return
 
     this.isRunning = false
+    this.stopTitleObserver()
+    // 路由切换窗口内 expectedTitle 已清空，用 stale 受管标题识别所有权再恢复
+    this.restoreNativeTitle(this.expectedTitle ?? this.staleManagedTitleAfterRouteChange)
+    this.expectedTitle = null
+    this.lastConversationTitle = null
+    this.staleManagedTitleAfterRouteChange = null
+    this.staleConversationTitleAfterRouteChange = null
+    forgetStaleManagedTabTitle()
+
+    this.syncUpdateLoop()
+  }
+
+  /**
+   * 销毁管理器，移除所有监听器
+   */
+  destroy() {
+    this.isTrackingGeneration = false
+    this.stop()
     this.completionObserver?.disconnect()
     this.completionObserver = null
     this.stopCompletionPolling?.()
@@ -219,22 +225,7 @@ export class TabManager {
     this.completionTracker = null
     document.removeEventListener("keydown", this.handleCompletionSubmit, true)
     document.removeEventListener("click", this.handleCompletionSubmit, true)
-    this.resetGenerationConfirmationState()
-    this.stopTitleObserver()
-    this.expectedTitle = null
-    this.staleManagedTitleAfterRouteChange = null
-    this.staleConversationTitleAfterRouteChange = null
-    forgetManagedTabTitle()
-    forgetStaleManagedTabTitle()
-
     this.clearTitleUpdateTimer()
-  }
-
-  /**
-   * 销毁管理器，移除所有监听器
-   */
-  destroy() {
-    this.stop()
     this.stopNotificationPlayback()
     this.resetGenerationConfirmationState()
     this.stopTitleObserver()
@@ -254,13 +245,74 @@ export class TabManager {
     this.scheduleNextTitleUpdate(true)
   }
 
-  private startTitleUpdateLoop() {
-    if (this.intervalId) return
-    this.scheduleNextTitleUpdate()
+  private startTitleManagement() {
+    if (this.isRunning || !(this.settings.autoRename || this.settings.privacyMode)) return
+
+    // 检查适配器是否支持标签页重命名
+    if (this.adapter.supportsTabRename && !this.adapter.supportsTabRename()) {
+      return
+    }
+
+    // 扩展被浏览器直接停用时不会执行 destroy；重注入先释放上次接管的标题。
+    const rememberedTitle = getRememberedManagedTabTitle()
+    if (
+      rememberedTitle &&
+      document.title === rememberedTitle &&
+      document.documentElement.hasAttribute(NATIVE_TAB_TITLE_ATTR)
+    ) {
+      this.restoreNativeTitle(rememberedTitle)
+    }
+
+    this.isRunning = true
+    this.startTitleObserver()
+    this.updateTabName()
+  }
+
+  /** 网络监控的生成检测配置；没有配置的站点只靠更新循环里的 DOM 兜底检测 */
+  private postMonitorInit() {
+    const config = this.adapter.getNetworkMonitorConfig
+      ? this.adapter.getNetworkMonitorConfig()
+      : null
+    if (!config) return
+
+    window.postMessage(
+      {
+        type: EVENT_MONITOR_INIT,
+        payload: {
+          urlPatterns: config.urlPatterns,
+          urlPathEndsWith: config.urlPathEndsWith,
+          silenceThreshold: config.silenceThreshold,
+          requestBodyRules: config.requestBodyRules,
+        },
+      },
+      "*",
+    )
+  }
+
+  /**
+   * 更新循环兼做标题刷新与 DOM 兜底的完成检测：接管标题时一直运行；
+   * 停止接管标题后只为通知与窗口置顶保留，两者都关闭时停掉。
+   */
+  private shouldRunUpdateLoop(): boolean {
+    if (!this.isTrackingGeneration) return false
+    return (
+      this.isRunning ||
+      this.settings.showNotification ||
+      (this.settings.autoFocus && platform.hasCapability("windowFocus"))
+    )
+  }
+
+  /** 按 shouldRunUpdateLoop 启停更新循环（使用可配置的检测频率，后台空闲时自动降频） */
+  private syncUpdateLoop() {
+    if (this.shouldRunUpdateLoop()) {
+      this.scheduleNextTitleUpdate()
+    } else {
+      this.clearTitleUpdateTimer()
+    }
   }
 
   private scheduleNextTitleUpdate(reset = false) {
-    if (!this.isRunning) return
+    if (!this.shouldRunUpdateLoop()) return
 
     if (this.intervalId) {
       if (!reset) return
@@ -299,15 +351,6 @@ export class TabManager {
       this.generationConfirmationIntervalId === null &&
       this.domCompletionIntervalId === null
     )
-  }
-
-  /**
-   * 切换隐私模式
-   */
-  togglePrivacyMode(): boolean {
-    this.settings.privacyMode = !this.settings.privacyMode
-    this.updateTabName(true)
-    return this.settings.privacyMode
   }
 
   /**
@@ -351,11 +394,26 @@ export class TabManager {
    * 设为 public 以支持 SPA 导航切换时外部调用
    */
   updateTabName(force = false) {
-    if (!this.isRunning && !force) return
+    const isGenerating = this.isCurrentlyGenerating()
+    this.detectDomCompletion(isGenerating)
+
+    if (!this.isRunning) return
 
     // 检查适配器是否支持标签页重命名
     if (this.adapter.supportsTabRename && !this.adapter.supportsTabRename()) {
       return
+    }
+
+    // 在适配器读取清除旧路由标记之前记录原生标题，避免把旧的受管标题存为原生标题。
+    // DOM 元数据可跨 content script 重注入保留。
+    const currentTitle = document.title
+    if (
+      currentTitle !== this.expectedTitle &&
+      currentTitle !== getRememberedManagedTabTitle() &&
+      currentTitle !== this.staleManagedTitleAfterRouteChange &&
+      currentTitle !== getRememberedStaleManagedTabTitle()
+    ) {
+      document.documentElement.setAttribute(NATIVE_TAB_TITLE_ATTR, currentTitle)
     }
 
     // 隐私模式
@@ -367,21 +425,6 @@ export class TabManager {
 
     // 获取对话标题（防止读取被污染的 title）
     const conversationTitle = this.getCleanConversationTitle()
-
-    // 检查生成状态
-    const isGenerating = this.isCurrentlyGenerating()
-
-    // DOM 检测的状态变更通知（用于没有网络监控的站点或后备检测）
-    if (
-      !this.completionTracker &&
-      this.lastAiState === "generating" &&
-      !isGenerating &&
-      this.isUserAway() &&
-      this.aiState !== "completed"
-    ) {
-      this.sendCompletionNotification()
-    }
-    this.lastAiState = isGenerating ? "generating" : "idle"
 
     // 构建标题
     // 开启 showStatus 时：生成中显示 ⏳，生成完成显示 ✅
@@ -407,6 +450,23 @@ export class TabManager {
   }
 
   /**
+   * DOM 兜底的完成通知：没有网络监控的站点、以及网络监控漏掉的生成靠它发通知。
+   * 与是否改写标题无关，所以在标题门控之前执行。
+   */
+  private detectDomCompletion(isGenerating: boolean) {
+    if (
+      !this.completionTracker &&
+      this.lastAiState === "generating" &&
+      !isGenerating &&
+      this.isUserAway() &&
+      this.aiState !== "completed"
+    ) {
+      this.sendCompletionNotification()
+    }
+    this.lastAiState = isGenerating ? "generating" : "idle"
+  }
+
+  /**
    * 计算标题前缀中的状态图标
    * - showStatus 关闭时返回空字符串
    * - 生成中始终显示 ⏳
@@ -426,6 +486,28 @@ export class TabManager {
 
     // 原有行为：idle/completed 均显示 ✅
     return "✅ "
+  }
+
+  private restoreNativeTitle(managedTitle: string | null) {
+    const nativeTitle = this.getLatestNativeTitle()
+    const stillOwnsTitle = document.title === managedTitle
+    document.documentElement.removeAttribute(NATIVE_TAB_TITLE_ATTR)
+    forgetManagedTabTitle()
+    if (stillOwnsTitle && nativeTitle !== null) {
+      document.title = nativeTitle
+    }
+  }
+
+  // Gemini 主世界 guard 会拦截站点标题更新，最新原生标题只记录在 guard 的属性里，
+  // 本管理器的快照自首次接管后不再更新；校验 path 避免恢复成其他页面的标题。
+  private getLatestNativeTitle(): string | null {
+    const root = document.documentElement
+    const geminiTitle = root.getAttribute(GEMINI_NATIVE_TAB_TITLE_ATTR)
+    const geminiPath = root.getAttribute(GEMINI_NATIVE_TAB_TITLE_PATH_ATTR)
+    if (geminiTitle && geminiPath === window.location.pathname) {
+      return geminiTitle
+    }
+    return root.getAttribute(NATIVE_TAB_TITLE_ATTR)
   }
 
   private applyManagedTitle(title: string, force = false) {
@@ -460,7 +542,7 @@ export class TabManager {
     }
 
     this.titleObserver = new MutationObserver(() => {
-      if (!this.isRunning || !this.settings.autoRename) return
+      if (!this.isRunning) return
       if (this.isApplyingManagedTitle) return
       if (!this.expectedTitle) return
       if (document.title === this.expectedTitle) return
@@ -471,7 +553,7 @@ export class TabManager {
 
       this.titleSyncTimer = window.setTimeout(() => {
         this.titleSyncTimer = null
-        if (!this.isRunning || !this.settings.autoRename) return
+        if (!this.isRunning) return
         if (this.isApplyingManagedTitle) return
         if (!this.expectedTitle || document.title === this.expectedTitle) return
         this.updateTabName(true)
@@ -786,6 +868,9 @@ export class TabManager {
       this.beginNetworkGeneration(payload as MonitorEventPayload | undefined)
     } else if (type === EVENT_MONITOR_COMPLETE) {
       this.onAiComplete()
+    } else if (type === EVENT_MONITOR_READY && this.isTrackingGeneration) {
+      // main world 晚于 INIT 才开始监听时（油猴端先发 INIT 后注册监听）INIT 已丢失，重发一次
+      this.postMonitorInit()
     }
   }
 
@@ -863,8 +948,8 @@ export class TabManager {
 
     if (this.isRunning) {
       this.updateTabName(true)
-      this.scheduleNextTitleUpdate(true)
     }
+    this.scheduleNextTitleUpdate(true)
   }
 
   /**
@@ -963,7 +1048,7 @@ export class TabManager {
   }
 
   private pollCompletion() {
-    if (!this.isRunning || !this.completionTracker) return
+    if (!this.isTrackingGeneration || !this.completionTracker) return
     const snapshot = this.adapter.getCompletionSnapshot(this.completionTracker.pendingKeys)
     if (!snapshot) return
     this.completionTracker.observe(snapshot, Date.now())
@@ -1023,7 +1108,7 @@ export class TabManager {
     this.stopNotificationPlayback()
 
     // 发送桌面通知（使用平台抽象层，支持扩展和油猴脚本）
-    if (this.settings.showNotification) {
+    if (this.settings.showNotification && platform.hasCapability("notifications")) {
       try {
         const siteName = this.adapter.getName()
         // 使用国际化翻译，支持10种语言
@@ -1049,8 +1134,11 @@ export class TabManager {
     }
 
     // 自动窗口置顶（使用平台抽象层）
-    if (this.settings.autoFocus) {
-      platform.focusWindow()
+    if (this.settings.autoFocus && platform.hasCapability("windowFocus")) {
+      void platform.focusWindow().catch((error) => {
+        console.error("[TabManager] Failed to focus completion window:", error)
+        showToast(t("autoFocusFailed"), 5000)
+      })
     }
   }
 
@@ -1176,12 +1264,5 @@ export class TabManager {
   private normalizeNotificationRepeatInterval(value?: number) {
     if (!Number.isFinite(value)) return 3
     return Math.max(1, Math.min(60, value as number))
-  }
-
-  /**
-   * 获取当前状态
-   */
-  isActive(): boolean {
-    return this.isRunning
   }
 }

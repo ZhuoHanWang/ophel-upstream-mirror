@@ -42,11 +42,19 @@ import { createSiteScopedStorageKey, resolvePersistedSiteInstanceKey } from "~ut
 import { consumeRestoreFlag, type ExportPackaging, type ExportStyle } from "~utils/storage"
 import { showToast } from "~utils/toast"
 
+import {
+  clearPendingExportOpen,
+  consumePendingExportOpen,
+  markPendingExportOpen,
+  readConversationSignature,
+  waitForConversationReady,
+} from "./open-for-export"
 import type { Conversation, ConversationData, Tag } from "./types"
 
 export type { Conversation, ConversationData, Folder, Tag }
 
 export type ConversationExportStage =
+  | "opening"
   | "loading-history"
   | "preparing"
   | "extracting"
@@ -55,7 +63,22 @@ export type ConversationExportStage =
   | "copying"
   | "restoring"
 
-export type ConversationExportOperation = "export" | "outline-copy" | "segment-export"
+/** background-export：按会话 ID 走站点接口导出，不触碰当前页面 */
+export type ConversationExportOperation =
+  | "export"
+  | "background-export"
+  | "outline-copy"
+  | "segment-export"
+
+/**
+ * 导出某个对话的路径：
+ * - current：目标就是当前页面的对话
+ * - api：目标是其他对话，站点支持按 ID 走接口，不需要切页
+ * - open-first：目标是其他对话，必须先打开它再走 DOM 导出
+ */
+export type ConversationExportRoute = "current" | "api" | "open-first"
+
+export type ConversationOpenResult = "ready" | "blocked" | "failed"
 
 export type ConversationSegmentedExportMode = "zip-markdown" | "merged-markdown" | "clipboard"
 
@@ -97,7 +120,8 @@ export interface ConversationSegmentedExportDraft {
 
 export interface ConversationExportProgress {
   conversationId: string
-  format: ExportFormat
+  /** 还没选定格式的阶段（如打开目标对话）为空 */
+  format?: ExportFormat
   stage: ConversationExportStage
   operation: ConversationExportOperation
 }
@@ -138,9 +162,12 @@ interface ConversationExportData {
   exportBundle: ExportBundle | null
   exportPackaging: ExportLifecycleContext["packaging"]
   notifyProgress: (stage: ConversationExportStage) => void
+  /** 导出目标不是当前页面的对话时，写入元数据的该对话地址；缺省取当前页面地址 */
+  sourceUrl?: string
 }
 
 export interface ConversationExportOptions {
+  sourceId?: string
   packaging?: ExportPackaging
   includeThoughts?: boolean
   showIndex?: boolean
@@ -169,6 +196,8 @@ export class ConversationManager {
   private geminiMigrationTimer: ReturnType<typeof setTimeout> | null = null
   private geminiMigrationRetryCount = 0
   private initialAutoFullSyncPromise: Promise<void> | null = null
+  private conversationListUnsubscribe: (() => void) | null = null
+  private destroyed = false
 
   // Settings
   private syncUnpin: boolean = false
@@ -210,7 +239,12 @@ export class ConversationManager {
   }
 
   private get lastUsedFolderId(): string {
-    return getConversationsStore().lastUsedFolderId
+    return this.getValidFolderId(getConversationsStore().lastUsedFolderId)
+  }
+
+  private getValidFolderId(folderId: string | null | undefined): string {
+    if (!folderId) return "inbox"
+    return this.folders.some((folder) => folder.id === folderId) ? folderId : "inbox"
   }
 
   private get tags(): Tag[] {
@@ -249,6 +283,12 @@ export class ConversationManager {
   }
 
   async init() {
+    if (
+      this.siteAdapter.getFeatureCapabilityPolicy() === "strict" &&
+      !this.siteAdapter.hasFeatureCapability("conversation-list")
+    )
+      return
+
     // 等待所有 stores hydration 完成
     await this.waitForHydration()
 
@@ -265,6 +305,7 @@ export class ConversationManager {
     // 这类对话会不可见）。同步的更新分支也会修复 folderId，但只覆盖本次侧边栏
     // 扫到的对话；这里在启动时兜底修复其余对话。
     this.repairOrphanedConversationFolders()
+    this.repairLastUsedFolderId()
 
     // 检查是否刚恢复了备份数据，如果是则跳过自动同步以保持备份的干净状态
     const isRestore = await consumeRestoreFlag()
@@ -282,7 +323,26 @@ export class ConversationManager {
       }
     }
 
+    // 异步初始化期间面板可能已卸载，销毁后不能再挂观察者和订阅
+    if (this.destroyed) return
+
     this.startSidebarObserver()
+    this.subscribeConversationListSource()
+  }
+
+  /**
+   * 订阅适配器的对话列表数据源（列表由接口快照提供的站点），更新后增量同步。
+   * 基类为空操作，其他站点不会触发。
+   */
+  private subscribeConversationListSource() {
+    if (this.conversationListUnsubscribe) return
+
+    this.conversationListUnsubscribe = this.siteAdapter.onConversationListChange(() => {
+      const { newCount, updatedCount } = this.syncConversations(null, true)
+      if (newCount > 0 || updatedCount > 0) {
+        this.notifyDataChange()
+      }
+    })
   }
 
   /**
@@ -345,6 +405,17 @@ export class ConversationManager {
     }
   }
 
+  /**
+   * 修复指向已删除文件夹的同步目标，避免新对话继续写入不可见文件夹。
+   */
+  private repairLastUsedFolderId(): void {
+    const store = getConversationsStore()
+    const persistedFolderId = store.lastUsedFolderId
+    if (this.getValidFolderId(persistedFolderId) === persistedFolderId) return
+
+    store.setLastUsedFolderId("inbox")
+  }
+
   // Gemini 老数据迁移：数字 cid(0/1/2...) -> 当前邮箱 cid
   private tryMigrateGeminiLegacyCidToEmail(): GeminiCidMigrationResult {
     if (this.siteAdapter.getSiteId() !== SITE_IDS.GEMINI) return "noop"
@@ -384,10 +455,7 @@ export class ConversationManager {
       nextConversations[storageKey] = {
         ...conv,
         cid: currentCid,
-        // Spark 线程的 URL 是 /spark/chat/{id}，不能按 /app 模板重建
-        url: (conv.url || "").includes("/spark/chat/")
-          ? conv.url
-          : this.buildGeminiConversationUrl(conv.id, userPathPrefix),
+        url: this.buildGeminiConversationUrl(conv.id, userPathPrefix),
       }
     })
 
@@ -607,8 +675,11 @@ export class ConversationManager {
   }
 
   destroy() {
+    this.destroyed = true
     this.stopGeminiMigrationRetry()
     this.stopSidebarObserver()
+    this.conversationListUnsubscribe?.()
+    this.conversationListUnsubscribe = null
   }
 
   updateSettings(settings: { syncUnpin: boolean; syncDelete?: boolean }) {
@@ -882,11 +953,16 @@ export class ConversationManager {
 
   deleteFolder(id: string) {
     if (id === "inbox") return // 禁止删除 inbox
+    const wasSyncTarget = getConversationsStore().lastUsedFolderId === id
 
     // 将对话移动到 inbox
     getConversationsStore().moveConversationsToInbox(id)
 
     getFoldersStore().deleteFolder(id)
+
+    if (wasSyncTarget) {
+      this.setLastUsedFolder("inbox")
+    }
   }
 
   moveFolder(id: string, direction: "up" | "down") {
@@ -1034,7 +1110,7 @@ export class ConversationManager {
   }
 
   setLastUsedFolder(folderId: string) {
-    getConversationsStore().setLastUsedFolderId(folderId)
+    getConversationsStore().setLastUsedFolderId(this.getValidFolderId(folderId))
   }
 
   // ================= Tag Operations =================
@@ -1136,8 +1212,9 @@ export class ConversationManager {
     let updatedCount = 0
     let deletedCount = 0
     const now = Date.now()
-    const folderId = targetFolderId || this.lastUsedFolderId || "inbox"
     const validFolderIds = new Set(this.folders.map((folder) => folder.id))
+    const requestedFolderId = targetFolderId || this.lastUsedFolderId || "inbox"
+    const folderId = validFolderIds.has(requestedFolderId) ? requestedFolderId : "inbox"
     const store = getConversationsStore()
     const sidebarIds = new Set(sidebarItems.map((item) => item.id))
     const upserts: Conversation[] = []
@@ -1207,11 +1284,9 @@ export class ConversationManager {
 
     if (options.syncDeleted) {
       const currentCid = this.siteAdapter.getCurrentCid?.() || null
-      const deletionScope = this.siteAdapter.getConversationDeletionScope?.() ?? null
 
       Object.entries(conversations).forEach(([id, conv]) => {
         if (!this.matchesCid(conv, currentCid)) return
-        if (deletionScope && !deletionScope(conv)) return
         if (sidebarIds.has(id)) return
 
         deleteIds.push(this.getConversationStorageKey(id))
@@ -1223,7 +1298,7 @@ export class ConversationManager {
       upserts,
       updates: updateEntries,
       deleteIds,
-      lastUsedFolderId: targetFolderId || undefined,
+      lastUsedFolderId: targetFolderId !== null ? folderId : undefined,
     })
 
     return { newCount, updatedCount, deletedCount }
@@ -1576,7 +1651,10 @@ export class ConversationManager {
     const cid = currentInfo.cid ?? existing?.cid
     const pinned = currentInfo.isPinned ?? existing?.pinned ?? false
 
-    if (existing) {
+    const persistConversation =
+      this.siteAdapter.getFeatureCapabilityPolicy() !== "strict" ||
+      this.siteAdapter.hasFeatureCapability("conversation-list")
+    if (existing && persistConversation) {
       const updates: Partial<Conversation> = {}
       let needsUpdate = false
 
@@ -1635,8 +1713,12 @@ export class ConversationManager {
       updatedAt: now,
     }
 
-    // 分享页与临时对话页（如 Claude 隐身对话）都不写入对话库，避免产生假记录
-    if (this.siteAdapter.isSharePage() || this.siteAdapter.isEphemeralConversationPage()) {
+    // 未提供对话列表的站点、分享页和临时对话页不写入对话库，避免产生假记录。
+    if (
+      !persistConversation ||
+      this.siteAdapter.isSharePage() ||
+      this.siteAdapter.isEphemeralConversationPage()
+    ) {
       return fallbackConversation
     }
 
@@ -1646,6 +1728,85 @@ export class ConversationManager {
   }
 
   // ================= Export Functionality =================
+
+  /** 导出选项缺省时回落到用户的导出设置 */
+  private createExportContext(
+    convId: string,
+    format: ExportFormat,
+    options: ConversationExportOptions = {},
+  ): ExportLifecycleContext {
+    const settings = useSettingsStore.getState().settings
+    return {
+      conversationId: convId,
+      format,
+      sourceId: options.sourceId,
+      includeThoughts: options.includeThoughts ?? settings.export?.includeThoughts ?? true,
+      packaging: options.packaging ?? (settings.export?.packaging === "zip" ? "zip" : "markdown"),
+    }
+  }
+
+  /**
+   * 当前页面可导出的对话 ID，没有时返回 null，由调用方提示先打开对话。
+   * 新对话落地页的 getSessionId() 仍会返回路径片段（如 "app"），不能直接拿来导出。
+   */
+  getCurrentExportSessionId(): string | null {
+    if (this.siteAdapter.isNewConversationLanding()) return null
+    return this.siteAdapter.getSessionId() || null
+  }
+
+  /** 导出目标属于哪条路径，见 ConversationExportRoute */
+  getConversationExportRoute(convId: string): ConversationExportRoute {
+    if (this.siteAdapter.getSessionId() === convId) return "current"
+    return this.siteAdapter.supportsExportByConversationId() ? "api" : "open-first"
+  }
+
+  /**
+   * 导出非当前对话前先打开它（导出依赖 DOM 的站点）：发起导航，并等页面真正换成目标对话。
+   * 失败会显式提示用户；导航若退化为整页刷新，由续做标记在刷新后接回（见 resumePendingExportOpen）。
+   */
+  async openConversationForExport(convId: string): Promise<ConversationOpenResult> {
+    const adapter = this.siteAdapter
+    if (adapter.getSessionId() === convId) return "ready"
+
+    // 正在生成回复时切页可能打断流式输出：直接拒绝，而不是替用户冒这个险
+    if (adapter.isGenerating()) {
+      showToast(t("exportOpenBlockedGenerating"))
+      return "blocked"
+    }
+
+    const previousSignature = readConversationSignature(adapter)
+    this.notifyExportProgress({ conversationId: convId, stage: "opening", operation: "export" })
+    markPendingExportOpen(convId)
+    try {
+      const started = adapter.navigateToConversation(convId, this.getConversation(convId)?.url)
+      if (started && (await waitForConversationReady(adapter, convId, previousSignature))) {
+        return "ready"
+      }
+      showToast(t("exportOpenFailed"))
+      return "failed"
+    } finally {
+      clearPendingExportOpen()
+      this.notifyExportProgress(null)
+    }
+  }
+
+  /**
+   * 整页刷新后接回"先打开再导出"：读取并清除续做标记，等页面换成目标对话后返回 true，
+   * 调用方继续走当前对话的导出流程。标记过期、用户已不在目标对话或等待超时返回 false。
+   */
+  async resumePendingExportOpen(): Promise<boolean> {
+    const convId = consumePendingExportOpen()
+    if (!convId || this.siteAdapter.getSessionId() !== convId) return false
+
+    this.notifyExportProgress({ conversationId: convId, stage: "opening", operation: "export" })
+    try {
+      if (await waitForConversationReady(this.siteAdapter, convId, "")) return true
+      showToast(t("exportOpenFailed"))
+      return false
+    } finally {
+      this.notifyExportProgress(null)
+    }
+  }
 
   private async withConversationExportData<T>(
     convId: string,
@@ -1669,16 +1830,9 @@ export class ConversationManager {
     const scrollContainer = this.siteAdapter.getScrollContainer?.() || null
     const initialScrollTop = scrollContainer?.scrollTop ?? null
     const initialWindowScrollY = window.scrollY
-    const settings = useSettingsStore.getState().settings
-    const exportPackaging =
-      options.packaging ?? (settings.export?.packaging === "zip" ? "zip" : "markdown")
-
-    const exportContext: ExportLifecycleContext = {
-      conversationId: convId,
-      format,
-      includeThoughts: options.includeThoughts ?? settings.export?.includeThoughts ?? true,
-      packaging: exportPackaging,
-    }
+    const exportContext = this.createExportContext(convId, format, options)
+    const sourceTitle = this.siteAdapter.getExportTitle(exportContext.sourceId)
+    const exportPackaging = exportContext.packaging
 
     let exportLifecycleEnabled = false
     let exportLifecycleState: unknown = null
@@ -1745,7 +1899,7 @@ export class ConversationManager {
       }
 
       const result = await handleExportData({
-        conv,
+        conv: sourceTitle ? { ...conv, title: sourceTitle } : conv,
         messages,
         exportBundle,
         exportPackaging,
@@ -1868,7 +2022,7 @@ export class ConversationManager {
   async collectCurrentConversationExportMessages(
     format: ExportFormat = "clipboard",
   ): Promise<ExportMessage[] | null> {
-    const currentSessionId = this.siteAdapter.getSessionId()
+    const currentSessionId = this.getCurrentExportSessionId()
     if (!currentSessionId) {
       showToast(t("exportNeedOpenFirst"))
       return null
@@ -1982,103 +2136,192 @@ export class ConversationManager {
   }
 
   /**
-   * 导出对话
+   * 导出对话。目标是当前页面的对话时直接导出；目标是其他对话时，站点支持按 ID 走接口则后台导出，
+   * 接口无法给出完整内容就先打开该对话再导出。依赖 DOM 的站点（open-first 路径）由调用方
+   * 先 openConversationForExport，否则仍提示先打开对话。
    */
   async exportConversation(
     convId: string,
     format: ExportFormat,
     options?: ConversationExportOptions,
   ): Promise<boolean> {
+    if (this.getConversationExportRoute(convId) === "api") {
+      const outcome = await this.exportConversationViaApi(convId, format, options)
+      if (outcome !== "unavailable") return outcome === "exported"
+
+      // 接口无法给出完整内容：公开降级为先打开对话再走 DOM 导出（遮罩会显示"正在打开对话"）
+      console.warn(
+        "[ConversationManager] API export unavailable, opening the conversation:",
+        convId,
+      )
+      if ((await this.openConversationForExport(convId)) !== "ready") return false
+    }
+
     const result = await this.withConversationExportData(
       convId,
       format,
-      async ({ conv, messages, exportBundle, exportPackaging, notifyProgress }) => {
-        const settings = useSettingsStore.getState().settings
-
-        // 格式化
-        const localizedUntitledConversation = t("untitledConversation")
-        const exportTitle =
-          this.sanitizeConversationTitleForUse(conv.title) || localizedUntitledConversation
-        const safeTitle = exportTitle.replace(/[<>:"/\\|?*]/g, "_").substring(0, 50)
-
-        const metadata = createExportMetadata(exportTitle, this.siteAdapter.getName(), conv.id, {
-          customUserName: settings.export?.customUserName,
-          customModelName: settings.export?.customModelName,
-          showIndex: options?.showIndex ?? settings.export?.exportShowIndex,
-          customDivider: options?.customDivider ?? settings.export?.exportMarkdownDivider,
-          style: options?.style ?? settings.export?.exportStyle,
-        })
-
-        let content: string
-        let filename: string
-        let mimeType: string
-
-        let timestampSuffix = ""
-        if (settings.export?.exportFilenameTimestamp) {
-          const now = new Date()
-          const year = now.getFullYear()
-          const month = String(now.getMonth() + 1).padStart(2, "0")
-          const day = String(now.getDate()).padStart(2, "0")
-          const hours = String(now.getHours()).padStart(2, "0")
-          const minutes = String(now.getMinutes()).padStart(2, "0")
-          const seconds = String(now.getSeconds()).padStart(2, "0")
-          timestampSuffix = `_${year}-${month}-${day}_${hours}-${minutes}-${seconds}`
-        }
-
-        const siteName = this.siteAdapter.getName()
-        const safeSiteName = siteName.replace(/[<>:"/\\|?*]/g, "_")
-        const filenamePrefix = `${safeSiteName} - `
-
-        if (format === "clipboard") {
-          notifyProgress("copying")
-          content = formatToMarkdown(metadata, messages)
-          await navigator.clipboard.writeText(content)
-          showToast(t("copySuccess"))
-          return true
-        } else if (format === "markdown") {
-          content = formatToMarkdown(metadata, messages)
-          filename = `${filenamePrefix}${safeTitle}${timestampSuffix}.md`
-          mimeType = "text/markdown;charset=utf-8"
-
-          const shouldPackageAssets = exportPackaging === "zip"
-          if (shouldPackageAssets) {
-            notifyProgress("packaging")
-            const downloaded = await downloadExportPackage({
-              markdownFilename: filename,
-              markdownContent: content,
-              assets: this.normalizeExportAssets(exportBundle),
-              packageFilename: `${filenamePrefix}${safeTitle}${timestampSuffix}.zip`,
-              metadata,
-            })
-            if (!downloaded) return false
-            showToast(t("exportSuccess"))
-            return true
-          }
-        } else if (format === "json") {
-          content = formatToJSON(metadata, messages)
-          filename = `${filenamePrefix}${safeTitle}${timestampSuffix}.json`
-          mimeType = "application/json;charset=utf-8"
-        } else if (format === "html") {
-          content = formatToHTML(metadata, messages)
-          filename = `${filenamePrefix}${safeTitle}${timestampSuffix}.${HTML_FILE_EXT}`
-          mimeType = "text/html;charset=utf-8"
-        } else {
-          content = formatToTXT(metadata, messages)
-          filename = `${filenamePrefix}${safeTitle}${timestampSuffix}.txt`
-          mimeType = "text/plain;charset=utf-8"
-        }
-
-        notifyProgress("downloading")
-        const downloaded = await downloadFile(content, filename, mimeType)
-        if (!downloaded) return false
-        showToast(t("exportSuccess"))
-        return true
-      },
+      (data) => this.deliverConversationExport(format, options, data),
       "export",
       options,
     )
 
     return result === true
+  }
+
+  /**
+   * 按会话 ID 走站点接口导出，不触碰当前页面。
+   * unavailable：接口没能给出完整内容，由调用方决定降级；failed：原因已记录到控制台，
+   * 面向用户的失败提示由 exportConversation 的调用方负责。
+   */
+  private async exportConversationViaApi(
+    convId: string,
+    format: ExportFormat,
+    options?: ConversationExportOptions,
+  ): Promise<"exported" | "failed" | "unavailable"> {
+    const conv = this.getConversation(convId)
+    if (!conv) {
+      console.error("[ConversationManager] Conversation not found:", convId)
+      return "failed"
+    }
+
+    const exportContext = this.createExportContext(convId, format, options)
+    const notifyProgress = (stage: ConversationExportStage) => {
+      this.notifyExportProgress({
+        conversationId: convId,
+        format,
+        stage,
+        operation: "background-export",
+      })
+    }
+
+    try {
+      notifyProgress("preparing")
+      const exportBundle = await this.siteAdapter.exportConversationById(exportContext)
+      if (!exportBundle) return "unavailable"
+
+      notifyProgress("extracting")
+      const exported = await this.deliverConversationExport(format, options, {
+        conv,
+        messages: this.stripQuickQuoteMarkersFromExportMessages(exportBundle.messages),
+        exportBundle,
+        exportPackaging: exportContext.packaging,
+        notifyProgress,
+        sourceUrl: this.resolveConversationSourceUrl(conv),
+      })
+      return exported ? "exported" : "failed"
+    } catch (error) {
+      console.error("[ConversationManager] API export failed:", error)
+      return "failed"
+    } finally {
+      this.notifyExportProgress(null)
+    }
+  }
+
+  /** 对话库里存的地址可能是相对路径，写进导出元数据前补全为绝对地址；没有地址时留空而不是借用当前页地址 */
+  private resolveConversationSourceUrl(conv: Conversation): string {
+    const rawUrl = (conv.url || "").trim()
+    if (!rawUrl) return ""
+
+    try {
+      return new URL(rawUrl, window.location.origin).toString()
+    } catch {
+      return rawUrl
+    }
+  }
+
+  /** 把导出数据格式化并交付：下载文件、打包附件，或复制到剪贴板 */
+  private async deliverConversationExport(
+    format: ExportFormat,
+    options: ConversationExportOptions | undefined,
+    {
+      conv,
+      messages,
+      exportBundle,
+      exportPackaging,
+      notifyProgress,
+      sourceUrl,
+    }: ConversationExportData,
+  ): Promise<boolean> {
+    const settings = useSettingsStore.getState().settings
+
+    // 格式化
+    const localizedUntitledConversation = t("untitledConversation")
+    const exportTitle =
+      this.sanitizeConversationTitleForUse(conv.title) || localizedUntitledConversation
+    const safeTitle = exportTitle.replace(/[<>:"/\\|?*]/g, "_").substring(0, 50)
+
+    const metadata = createExportMetadata(exportTitle, this.siteAdapter.getName(), conv.id, {
+      customUserName: settings.export?.customUserName,
+      customModelName: settings.export?.customModelName,
+      showIndex: options?.showIndex ?? settings.export?.exportShowIndex,
+      customDivider: options?.customDivider ?? settings.export?.exportMarkdownDivider,
+      style: options?.style ?? settings.export?.exportStyle,
+      url: sourceUrl,
+    })
+
+    let content: string
+    let filename: string
+    let mimeType: string
+
+    let timestampSuffix = ""
+    if (settings.export?.exportFilenameTimestamp) {
+      const now = new Date()
+      const year = now.getFullYear()
+      const month = String(now.getMonth() + 1).padStart(2, "0")
+      const day = String(now.getDate()).padStart(2, "0")
+      const hours = String(now.getHours()).padStart(2, "0")
+      const minutes = String(now.getMinutes()).padStart(2, "0")
+      const seconds = String(now.getSeconds()).padStart(2, "0")
+      timestampSuffix = `_${year}-${month}-${day}_${hours}-${minutes}-${seconds}`
+    }
+
+    const siteName = this.siteAdapter.getName()
+    const safeSiteName = siteName.replace(/[<>:"/\\|?*]/g, "_")
+    const filenamePrefix = `${safeSiteName} - `
+
+    if (format === "clipboard") {
+      notifyProgress("copying")
+      content = formatToMarkdown(metadata, messages)
+      await navigator.clipboard.writeText(content)
+      showToast(t("copySuccess"))
+      return true
+    } else if (format === "markdown") {
+      content = formatToMarkdown(metadata, messages)
+      filename = `${filenamePrefix}${safeTitle}${timestampSuffix}.md`
+      mimeType = "text/markdown;charset=utf-8"
+
+      const shouldPackageAssets = exportPackaging === "zip"
+      if (shouldPackageAssets) {
+        notifyProgress("packaging")
+        const downloaded = await downloadExportPackage({
+          markdownFilename: filename,
+          markdownContent: content,
+          assets: this.normalizeExportAssets(exportBundle),
+          packageFilename: `${filenamePrefix}${safeTitle}${timestampSuffix}.zip`,
+          metadata,
+        })
+        if (!downloaded) return false
+        return true
+      }
+    } else if (format === "json") {
+      content = formatToJSON(metadata, messages)
+      filename = `${filenamePrefix}${safeTitle}${timestampSuffix}.json`
+      mimeType = "application/json;charset=utf-8"
+    } else if (format === "html") {
+      content = formatToHTML(metadata, messages)
+      filename = `${filenamePrefix}${safeTitle}${timestampSuffix}.${HTML_FILE_EXT}`
+      mimeType = "text/html;charset=utf-8"
+    } else {
+      content = formatToTXT(metadata, messages)
+      filename = `${filenamePrefix}${safeTitle}${timestampSuffix}.txt`
+      mimeType = "text/plain;charset=utf-8"
+    }
+
+    notifyProgress("downloading")
+    const downloaded = await downloadFile(content, filename, mimeType)
+    if (!downloaded) return false
+    showToast(t("exportSuccess"))
+    return true
   }
 
   /**

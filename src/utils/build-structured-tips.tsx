@@ -11,24 +11,7 @@ const SC_MARK = "___SC___"
 const LINK_MARK = "___LINK___"
 
 function ShortcutChip({ value }: { value: string }) {
-  return (
-    <span
-      style={{
-        fontFamily: "monospace",
-        background: "var(--gh-bg-secondary, #f3f4f6)",
-        border: "1px solid var(--gh-border, #e5e7eb)",
-        padding: "1px 6px",
-        borderRadius: "4px",
-        fontSize: "11px",
-        fontWeight: 500,
-        color: "var(--gh-text, #1f2937)",
-        display: "inline-flex",
-        alignItems: "center",
-        verticalAlign: "bottom",
-      }}>
-      {value}
-    </span>
-  )
+  return <kbd className="gh-shortcut-chip">{value}</kbd>
 }
 
 // 把文本中的 SC_MARK 占位渲染为快捷键 chip
@@ -111,7 +94,14 @@ export function buildStructuredTips(
   keybindings: Record<string, ShortcutBinding | null> | undefined,
   isMac: boolean,
   shortcutNotSetLabel: string,
+  // 触屏设备没有键盘、悬停和双击，只保留不依赖这些操作的提示
+  { includeKeyboardTips = true }: { includeKeyboardTips?: boolean } = {},
 ): TipItem[] {
+  const sitePacksTip: TipItem = { icon: "🧩", text: renderSitePacksTip() }
+  if (!includeKeyboardTips) {
+    return [sitePacksTip]
+  }
+
   const kb = keybindings ?? DEFAULT_KEYBINDINGS
   const fmt = (id: string) => {
     const shortcut = kb[id]
@@ -167,7 +157,7 @@ export function buildStructuredTips(
         openShortcutsSettings,
       ),
     },
-    { icon: "🧩", text: renderSitePacksTip() },
+    sitePacksTip,
     {
       icon: "↔️",
       text: panelModeShortcut

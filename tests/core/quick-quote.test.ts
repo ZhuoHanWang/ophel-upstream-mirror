@@ -225,7 +225,7 @@ describe("quote insertion boundary", () => {
     const newEditor = document.createElement("textarea")
     document.body.append(newEditor)
     let activeEditor = oldEditor
-    const insertPrompt = vi.spyOn(adapter, "insertPrompt").mockImplementation((content) => {
+    const insertPrompt = vi.spyOn(adapter, "insertPrompt").mockImplementation(async (content) => {
       if (activeEditor === oldEditor) return false
       newEditor.value = content
       return true
@@ -241,6 +241,25 @@ describe("quote insertion boundary", () => {
     expect(insertPrompt).toHaveBeenCalledTimes(2)
     expect(newEditor.value).toBe("replacement editor")
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("cancels a pending asynchronous insertion when the editor is cleared", async () => {
+    const { adapter, manager } = fixture()
+    let resolveInsertion!: (value: boolean) => void
+    const insertPrompt = vi.spyOn(adapter, "insertPrompt").mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveInsertion = resolve
+        }),
+    )
+    Object.assign(adapter, { clearTextarea: vi.fn() })
+
+    const inserting = manager.insertPrompt("pending prompt")
+    expect(await manager.clearEditor()).toBe(true)
+    resolveInsertion(false)
+
+    expect(await inserting).toBe(false)
+    expect(insertPrompt).toHaveBeenCalledTimes(1)
   })
 
   it("stops retrying a failed insertion and preserves the existing draft", async () => {

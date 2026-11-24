@@ -4,6 +4,7 @@
  */
 import React, { useEffect, useState } from "react"
 
+import type { SitePackCapability } from "~adapters/feature-capabilities"
 import {
   ChevronDownIcon,
   ReorderIcon,
@@ -18,6 +19,9 @@ import {
   TOOLS_MENU_IDS,
   TOOLS_MENU_ITEMS,
   getDefaultToolsMenuIds,
+  getVisiblePanelTabIds,
+  isPanelTabAvailable,
+  type TabId,
 } from "~constants"
 import { DEFAULT_SETTINGS } from "~constants/default-settings"
 import { useSettingsStore } from "~stores/settings-store"
@@ -28,6 +32,9 @@ import { PageTitle, SettingCard, SettingRow, TabGroup, ToggleRow } from "../comp
 
 interface GeneralPageProps {
   siteId: string
+  /** 站内设置弹窗传入当前站点能力；独立 Options 页无当前站点上下文。 */
+  currentSiteCapabilities?: ReadonlySet<SitePackCapability>
+  currentSiteEnforcesCapabilities?: boolean
   initialTab?: string
   locateSettingId?: string
   onPanelHoverWidthPreviewChange?: (isActive: boolean) => void
@@ -40,6 +47,7 @@ const PANEL_WIDTH_ADVANCED_SETTING_IDS = new Set(["panel-resize-on-hover", "pane
 const SortableItem: React.FC<{
   iconNode?: React.ReactNode
   label: string
+  status?: string
   index: number
   total: number
   enabled?: boolean
@@ -50,9 +58,11 @@ const SortableItem: React.FC<{
   onDragEnd?: () => void
   onDrop: (e: React.DragEvent, index: number) => void
   isDragging?: boolean
+  dropPosition?: "before" | "after" | null
 }> = ({
   iconNode,
   label,
+  status,
   index,
   total: _total,
   enabled = true,
@@ -63,9 +73,12 @@ const SortableItem: React.FC<{
   onDragEnd,
   onDrop,
   isDragging = false,
+  dropPosition = null,
 }) => (
   <div
-    className={`settings-sortable-item ${isDragging ? "is-dragging" : ""}`}
+    className={`settings-sortable-item ${isDragging ? "is-dragging" : ""} ${
+      dropPosition === "before" ? "drop-above" : dropPosition === "after" ? "drop-below" : ""
+    }`}
     draggable
     onDragStart={(e) => onDragStart(e, index)}
     onDragOver={(e) => onDragOver(e, index)}
@@ -77,7 +90,10 @@ const SortableItem: React.FC<{
     </div>
 
     {iconNode && <span className="settings-sortable-item-icon">{iconNode}</span>}
-    <span className="settings-sortable-item-label">{label}</span>
+    <span className="settings-sortable-item-label">
+      {label}
+      {status && <span className="settings-sortable-item-status">{status}</span>}
+    </span>
     <div className="settings-sortable-item-actions">
       {showToggle && <Switch checked={enabled} onChange={() => onToggle?.()} size="sm" />}
     </div>
@@ -86,6 +102,8 @@ const SortableItem: React.FC<{
 
 const GeneralPage: React.FC<GeneralPageProps> = ({
   siteId: _siteId,
+  currentSiteCapabilities,
+  currentSiteEnforcesCapabilities = false,
   initialTab,
   locateSettingId,
   onPanelHoverWidthPreviewChange,
@@ -119,6 +137,12 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
   const [draggedItem, setDraggedItem] = useState<{ type: "tab" | "button"; index: number } | null>(
     null,
   )
+  // 拖拽落点提示（目标项 + 插入到其上方/下方）
+  const [dropTarget, setDropTarget] = useState<{
+    type: "tab" | "button"
+    index: number
+    position: "before" | "after"
+  } | null>(null)
 
   const buildPanelPreview = (key: keyof typeof settings.panel, value: number) => ({
     panel: {
@@ -166,6 +190,11 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
 
   const handleHoverWidthChange = (val: number) => {
     setSettings(buildPanelPreview("hoverWidth", val))
+  }
+
+  // 拖动快捷按钮组滑块时实时预览，松手后再写入设置
+  const handleQuickButtonsPreview = (key: "proximityRadius" | "opacity", value: number) => {
+    setPreviewSettings({ quickButtons: { ...settings.quickButtons, [key]: value } })
   }
 
   const activateHoverWidthPreview = () => {
@@ -253,10 +282,30 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
     e.dataTransfer.setData("text/plain", `${type}:${index}`)
   }
 
+  // 按光标在目标项的上/下半区判定插入位置
+  const getDropPosition = (e: React.DragEvent): "before" | "after" => {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    return e.clientY < rect.top + rect.height / 2 ? "before" : "after"
+  }
+
   // 处理拖拽经过
-  const handleDragOver = (e: React.DragEvent) => {
+  const handleDragOver = (e: React.DragEvent, type: "tab" | "button", index: number) => {
     e.preventDefault()
     e.dataTransfer.dropEffect = "move"
+
+    if (!draggedItem || draggedItem.type !== type || draggedItem.index === index) {
+      if (dropTarget) setDropTarget(null)
+      return
+    }
+
+    const position = getDropPosition(e)
+    if (
+      dropTarget?.type !== type ||
+      dropTarget.index !== index ||
+      dropTarget.position !== position
+    ) {
+      setDropTarget({ type, index, position })
+    }
   }
 
   // 处理放置 - Tab 排序
@@ -264,13 +313,21 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
     e.preventDefault()
     if (!draggedItem || draggedItem.type !== "tab") return
     const fromIndex = draggedItem.index
-    if (fromIndex === targetIndex) return
+    if (fromIndex === targetIndex) {
+      setDraggedItem(null)
+      setDropTarget(null)
+      return
+    }
 
     const newOrder = [...(settings.features?.order || DEFAULT_SETTINGS.features.order)]
     const [moved] = newOrder.splice(fromIndex, 1)
-    newOrder.splice(targetIndex, 0, moved)
+    let insertIndex = targetIndex
+    if (fromIndex < insertIndex) insertIndex--
+    if (getDropPosition(e) === "after") insertIndex++
+    newOrder.splice(insertIndex, 0, moved)
     updateNestedSetting("features", "order", newOrder)
     setDraggedItem(null)
+    setDropTarget(null)
   }
 
   // 处理放置 - 按钮排序
@@ -278,18 +335,27 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
     e.preventDefault()
     if (!draggedItem || draggedItem.type !== "button") return
     const fromIndex = draggedItem.index
-    if (fromIndex === targetIndex) return
+    if (fromIndex === targetIndex) {
+      setDraggedItem(null)
+      setDropTarget(null)
+      return
+    }
 
     const newButtons = [...(settings.quickButtons?.collapsed || [])]
     const [moved] = newButtons.splice(fromIndex, 1)
-    newButtons.splice(targetIndex, 0, moved)
+    let insertIndex = targetIndex
+    if (fromIndex < insertIndex) insertIndex--
+    if (getDropPosition(e) === "after") insertIndex++
+    newButtons.splice(insertIndex, 0, moved)
     updateNestedSetting("quickButtons", "collapsed", newButtons)
     setDraggedItem(null)
+    setDropTarget(null)
   }
 
   // 处理拖拽结束
   const handleDragEnd = () => {
     setDraggedItem(null)
+    setDropTarget(null)
   }
 
   // 切换按钮启用状态
@@ -311,13 +377,13 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
   return (
     <div>
       <PageTitle title={t("navGeneral")} Icon={GeneralIcon} />
-      <p className="settings-page-desc">{t("generalPageDesc")}</p>
 
       <TabGroup tabs={tabs} activeTab={activeTab} onTabChange={setActiveTab} />
 
       {/* ========== 面板 Tab ========== */}
       {activeTab === "panel" && (
-        <SettingCard title={t("panelSettings")} settingId="panel-settings-card">
+        // 卡片标题与当前分段“面板”同名，省掉一层重复标题；全局搜索仍按 settingId 定位到这张卡片
+        <SettingCard settingId="panel-settings-card">
           {/* 面板模式 */}
           <div
             className={`settings-panel-mode-accordion ${isPanelModeAdvancedVisible ? "open" : ""}`}
@@ -350,13 +416,7 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
                   </div>
                 </div>
               )}
-              <div
-                style={{
-                  display: "inline-flex",
-                  borderRadius: "6px",
-                  overflow: "hidden",
-                  border: "1px solid var(--gh-border, #e5e7eb)",
-                }}>
+              <div className="settings-segmented">
                 {(
                   [
                     {
@@ -370,31 +430,13 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
                       Icon: FloatingModeIcon,
                     },
                   ] as const
-                ).map((option, index) => (
+                ).map((option) => (
                   <button
                     type="button"
                     key={option.value}
+                    className="settings-segmented-item"
                     aria-pressed={(settings.panel?.panelMode ?? "floating") === option.value}
-                    onClick={() => updateNestedSetting("panel", "panelMode", option.value)}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "5px",
-                      padding: "4px 12px",
-                      fontSize: "13px",
-                      border: "none",
-                      borderLeft: index > 0 ? "1px solid var(--gh-border, #e5e7eb)" : "none",
-                      cursor: "pointer",
-                      background:
-                        (settings.panel?.panelMode ?? "floating") === option.value
-                          ? "var(--gh-primary, #4285f4)"
-                          : "var(--gh-bg, #fff)",
-                      color:
-                        (settings.panel?.panelMode ?? "floating") === option.value
-                          ? "#fff"
-                          : "var(--gh-text-secondary, #6b7280)",
-                      transition: "all 0.2s",
-                    }}>
+                    onClick={() => updateNestedSetting("panel", "panelMode", option.value)}>
                     <option.Icon size={14} />
                     {option.label}
                   </button>
@@ -411,44 +453,23 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
                     <div className="settings-row-label">{t("edgeTriggerModeLabel")}</div>
                     <div className="settings-row-desc">{t("edgeTriggerModeDesc")}</div>
                   </div>
-                  <div
-                    style={{
-                      display: "inline-flex",
-                      borderRadius: "6px",
-                      overflow: "hidden",
-                      border: "1px solid var(--gh-border, #e5e7eb)",
-                    }}>
+                  <div className="settings-segmented">
                     {(
                       [
                         { value: "handle", label: t("edgeTriggerModeHandle") },
                         { value: "hidden", label: t("edgeTriggerModeHidden") },
                       ] as const
-                    ).map((option, index) => (
+                    ).map((option) => (
                       <button
                         type="button"
                         key={option.value}
+                        className="settings-segmented-item"
                         aria-pressed={
                           (settings.panel?.edgeTriggerMode ?? "handle") === option.value
                         }
                         onClick={() =>
                           updateNestedSetting("panel", "edgeTriggerMode", option.value)
-                        }
-                        style={{
-                          padding: "4px 12px",
-                          fontSize: "13px",
-                          border: "none",
-                          borderLeft: index > 0 ? "1px solid var(--gh-border, #e5e7eb)" : "none",
-                          cursor: "pointer",
-                          background:
-                            (settings.panel?.edgeTriggerMode ?? "handle") === option.value
-                              ? "var(--gh-primary, #4285f4)"
-                              : "var(--gh-bg, #fff)",
-                          color:
-                            (settings.panel?.edgeTriggerMode ?? "handle") === option.value
-                              ? "#fff"
-                              : "var(--gh-text-secondary, #6b7280)",
-                          transition: "all 0.2s",
-                        }}>
+                        }>
                         {option.label}
                       </button>
                     ))}
@@ -463,50 +484,19 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
             label={t("defaultPositionLabel")}
             description={t("defaultPositionDesc")}
             settingId="panel-default-position">
-            <div
-              style={{
-                display: "inline-flex",
-                borderRadius: "6px",
-                overflow: "hidden",
-                border: "1px solid var(--gh-border, #e5e7eb)",
-              }}>
+            <div className="settings-segmented">
               <button
-                onClick={() => updateNestedSetting("panel", "defaultPosition", "left")}
-                style={{
-                  padding: "4px 12px",
-                  fontSize: "13px",
-                  border: "none",
-                  cursor: "pointer",
-                  background:
-                    (settings.panel?.defaultPosition || "right") === "left"
-                      ? "var(--gh-primary, #4285f4)"
-                      : "var(--gh-bg, #fff)",
-                  color:
-                    (settings.panel?.defaultPosition || "right") === "left"
-                      ? "#fff"
-                      : "var(--gh-text-secondary, #6b7280)",
-                  transition: "all 0.2s",
-                }}>
+                type="button"
+                className="settings-segmented-item"
+                aria-pressed={(settings.panel?.defaultPosition || "right") === "left"}
+                onClick={() => updateNestedSetting("panel", "defaultPosition", "left")}>
                 {t("defaultPositionLeft")}
               </button>
               <button
-                onClick={() => updateNestedSetting("panel", "defaultPosition", "right")}
-                style={{
-                  padding: "4px 12px",
-                  fontSize: "13px",
-                  border: "none",
-                  borderLeft: "1px solid var(--gh-border, #e5e7eb)",
-                  cursor: "pointer",
-                  background:
-                    (settings.panel?.defaultPosition || "right") === "right"
-                      ? "var(--gh-primary, #4285f4)"
-                      : "var(--gh-bg, #fff)",
-                  color:
-                    (settings.panel?.defaultPosition || "right") === "right"
-                      ? "#fff"
-                      : "var(--gh-text-secondary, #6b7280)",
-                  transition: "all 0.2s",
-                }}>
+                type="button"
+                className="settings-segmented-item"
+                aria-pressed={(settings.panel?.defaultPosition || "right") === "right"}
+                onClick={() => updateNestedSetting("panel", "defaultPosition", "right")}>
                 {t("defaultPositionRight")}
               </button>
             </div>
@@ -531,7 +521,6 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
                         <ChevronDownIcon size={14} className="settings-panel-width-icon" />
                       </span>
                     </div>
-                    <div className="settings-row-desc">{t("panelWidthDesc")}</div>
                   </div>
                 </button>
                 <div className="settings-row-control">
@@ -611,10 +600,7 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
               )}
             </div>
           ) : (
-            <SettingRow
-              label={t("panelWidthLabel")}
-              description={t("panelWidthDesc")}
-              settingId="panel-width">
+            <SettingRow label={t("panelWidthLabel")} settingId="panel-width">
               <Slider
                 value={Math.max(settings.panel?.width ?? 320, 240)}
                 onChange={handleWidthChange}
@@ -709,7 +695,22 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
             if (id === "conversations") return settings.features?.conversations?.enabled !== false
             return false
           }
-          const enabledTabsCount = orderList.filter((id) => isTabEnabled(id)).length
+          const isTabAvailable = (id: string) =>
+            !currentSiteCapabilities ||
+            isPanelTabAvailable(
+              id as TabId,
+              currentSiteCapabilities,
+              currentSiteEnforcesCapabilities,
+            )
+          const visibleTabIds = new Set(
+            getVisiblePanelTabIds(
+              orderList,
+              settings.features,
+              currentSiteCapabilities,
+              currentSiteEnforcesCapabilities,
+            ),
+          )
+          const enabledTabsCount = visibleTabIds.size
 
           return (
             <SettingCard
@@ -719,7 +720,9 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
               {orderList.map((tabId, index) => {
                 const def = TAB_DEFINITIONS[tabId]
                 const isEnabled = isTabEnabled(tabId)
-                const isOnlyEnabled = isEnabled && enabledTabsCount <= 1
+                const isAvailable = isTabAvailable(tabId)
+                const isVisible = visibleTabIds.has(tabId as TabId)
+                const isOnlyVisible = isVisible && enabledTabsCount <= 1
 
                 return (
                   <SortableItem
@@ -732,12 +735,13 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
                       )
                     }
                     label={t(def.label)}
+                    status={!isAvailable ? t("popupUnsupported") : undefined}
                     index={index}
                     total={orderList.length}
                     enabled={isEnabled}
                     showToggle
                     onToggle={() => {
-                      if (isOnlyEnabled) {
+                      if (isOnlyVisible) {
                         showToast(t("tabOrderAtLeastOne"))
                         return
                       }
@@ -749,10 +753,15 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
                         updateDeepSetting("features", "conversations", "enabled", !isEnabled)
                     }}
                     onDragStart={(e) => handleDragStart(e, "tab", index)}
-                    onDragOver={handleDragOver}
+                    onDragOver={(e) => handleDragOver(e, "tab", index)}
                     onDragEnd={handleDragEnd}
                     onDrop={handleTabDrop}
                     isDragging={draggedItem?.type === "tab" && draggedItem?.index === index}
+                    dropPosition={
+                      dropTarget?.type === "tab" && dropTarget.index === index
+                        ? dropTarget.position
+                        : null
+                    }
                   />
                 )
               })}
@@ -763,13 +772,9 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
       {/* ========== 快捷按钮 Tab ========== */}
       {activeTab === "shortcuts" && (
         <>
-          <SettingCard
-            title={t("quickButtonsBehaviorTitle")}
-            description={t("quickButtonsBehaviorDesc")}
-            settingId="quick-buttons-card">
+          <SettingCard title={t("quickButtonsBehaviorTitle")} settingId="quick-buttons-card">
             <ToggleRow
               label={t("quickButtonsHideWhenPanelOpenLabel")}
-              description={t("quickButtonsHideWhenPanelOpenDesc")}
               settingId="quick-buttons-hide-when-panel-open"
               checked={
                 settings.quickButtons?.hideWhenPanelOpen ??
@@ -790,47 +795,36 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
               label={t("quickButtonsProximityRadiusLabel")}
               description={t("quickButtonsProximityRadiusDesc")}
               settingId="quick-buttons-proximity-radius">
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <input
-                  type="range"
-                  min="0"
-                  max="300"
-                  step="10"
-                  value={settings.quickButtons?.proximityRadius ?? 150}
-                  onChange={(e) =>
-                    updateNestedSetting(
-                      "quickButtons",
-                      "proximityRadius",
-                      parseInt(e.target.value, 10),
-                    )
-                  }
-                  style={{ width: "120px" }}
-                />
-                <span style={{ fontSize: "12px", minWidth: "36px" }}>
-                  {settings.quickButtons?.proximityRadius ?? 150}px
-                </span>
-              </div>
+              <Slider
+                value={
+                  settings.quickButtons?.proximityRadius ??
+                  DEFAULT_SETTINGS.quickButtons.proximityRadius
+                }
+                onChange={(value) => updateNestedSetting("quickButtons", "proximityRadius", value)}
+                onPreviewChange={(value) => handleQuickButtonsPreview("proximityRadius", value)}
+                onCancelPreview={clearPreviewSettings}
+                min={0}
+                max={300}
+                step={10}
+                unit="px"
+                defaultValue={DEFAULT_SETTINGS.quickButtons.proximityRadius}
+                formatValue={(value) => `${value}px`}
+                ariaLabel={t("quickButtonsProximityRadiusLabel")}
+              />
             </SettingRow>
-            <SettingRow
-              label={t("quickButtonsOpacityLabel")}
-              description={t("quickButtonsOpacityDesc")}
-              settingId="quick-buttons-opacity">
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <input
-                  type="range"
-                  min="0.4"
-                  max="1"
-                  step="0.05"
-                  value={settings.quickButtons?.opacity ?? 1}
-                  onChange={(e) =>
-                    updateNestedSetting("quickButtons", "opacity", parseFloat(e.target.value))
-                  }
-                  style={{ width: "120px" }}
-                />
-                <span style={{ fontSize: "12px", minWidth: "36px" }}>
-                  {Math.round((settings.quickButtons?.opacity ?? 1) * 100)}%
-                </span>
-              </div>
+            <SettingRow label={t("quickButtonsOpacityLabel")} settingId="quick-buttons-opacity">
+              <Slider
+                value={settings.quickButtons?.opacity ?? DEFAULT_SETTINGS.quickButtons.opacity}
+                onChange={(value) => updateNestedSetting("quickButtons", "opacity", value)}
+                onPreviewChange={(value) => handleQuickButtonsPreview("opacity", value)}
+                onCancelPreview={clearPreviewSettings}
+                min={0.4}
+                max={1}
+                step={0.05}
+                defaultValue={DEFAULT_SETTINGS.quickButtons.opacity}
+                formatValue={(value) => `${Math.round(value * 100)}%`}
+                ariaLabel={t("quickButtonsOpacityLabel")}
+              />
             </SettingRow>
           </SettingCard>
           <SettingCard
@@ -859,10 +853,15 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
                   showToggle={def.canToggle}
                   onToggle={() => toggleButton(index)}
                   onDragStart={(e) => handleDragStart(e, "button", index)}
-                  onDragOver={handleDragOver}
+                  onDragOver={(e) => handleDragOver(e, "button", index)}
                   onDragEnd={handleDragEnd}
                   onDrop={handleButtonDrop}
                   isDragging={draggedItem?.type === "button" && draggedItem?.index === index}
+                  dropPosition={
+                    dropTarget?.type === "button" && dropTarget.index === index
+                      ? dropTarget.position
+                      : null
+                  }
                 />
               )
             })}
@@ -872,10 +871,7 @@ const GeneralPage: React.FC<GeneralPageProps> = ({
 
       {/* ========== 工具箱菜单 Tab ========== */}
       {activeTab === "toolsMenu" && (
-        <SettingCard
-          title={t("toolboxMenuTitle")}
-          description={t("toolboxMenuDesc")}
-          settingId="toolbox-menu-card">
+        <SettingCard title={t("toolboxMenuTitle")} settingId="toolbox-menu-card">
           {TOOLS_MENU_ITEMS.filter((item) => item.id !== TOOLS_MENU_IDS.SETTINGS).map((item) => {
             const enabledIds = settings.quickButtons?.toolsMenu ?? getDefaultToolsMenuIds()
             const isEnabled = enabledIds.includes(item.id)

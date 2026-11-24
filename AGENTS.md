@@ -8,6 +8,7 @@
 - 少问多做：能从代码、文档、命令输出确认的信息，不向用户反复确认。
 - 先读任务相关上下文：优先查看相关源码；仅在首次进入仓库、架构不清、跨模块变更时阅读 `docs/developer/architecture.md`；只在触及样式、设置、平台差异或历史疑难问题时阅读对应 `docs/developer/*` 文档。
 - 触及 UI、交互、主题、排版、动效时，先阅读根目录 `DESIGN.md`；开始实现前先用一句话说明本次 `design read`（界面类型、适用章节、是否涉及主题系统或 Shadow DOM）；无更高优先级指令时，默认按其中规范执行。
+- 做视觉清理或重设计时，不顺手删除或弱化现有动效、品牌口号和表情徽标：`DESIGN.md` 保留清单里的保持不动，清单外但代码注释写明“保留”的，先列出来问用户。
 - 多步任务在调用工具前，先用 1 到 2 句说明要做什么和第一步。
 - 调试优先：定位根因，不用静默 fallback、宽泛 try/catch、重复实现来掩盖问题。
 - 让错误显式暴露；不要靠静默兜底、伪成功、吞异常或隐藏默认值掩盖问题。
@@ -39,9 +40,9 @@ Ophel Atlas 是 TypeScript + React 18 + Plasmo 的浏览器扩展，同时支持
 - 扩展开发：`pnpm dev`
 - 格式检查：`pnpm format:check`
 - Lint 检查：`pnpm lint:check`
-- 类型检查：`pnpm typecheck`（覆盖 `src/` 与 `tests/`）
-- 测试：`pnpm test`（Vitest）
+- 类型检查：`pnpm typecheck`
 - 校验 SitePack：`pnpm registry:validate`
+- 校验内置站点配置：`pnpm adapters:validate`
 - Chrome 构建：`pnpm build`
 - Firefox 构建：`pnpm build:firefox`
 - 打包压缩包：`pnpm package`（Chrome）/ `pnpm package:firefox`（Firefox）
@@ -49,7 +50,7 @@ Ophel Atlas 是 TypeScript + React 18 + Plasmo 的浏览器扩展，同时支持
 - 油猴本地调试构建：`pnpm build:userscript:local`
 - 油猴本地资源服务：`pnpm serve:userscript:assets`
 
-项目使用 Vitest 作为测试体系。代码变更优先运行最相关检查；提交前的完整验证顺序见 `docs/developer/conventions/commits.md`。涉及存储适配、内容脚本入口、样式注入或核心初始化时，再补 `pnpm build:userscript` 与 `pnpm build:firefox`。若无法运行，交付时说明原因和替代检查。
+代码变更优先运行最相关检查；提交前的完整验证顺序见 `docs/developer/conventions/commits.md`。涉及存储适配、内容脚本入口、样式注入或核心初始化时，再补 `pnpm build:userscript` 与 `pnpm build:firefox`。若无法运行，交付时说明原因和替代检查。
 
 ## 编码约束
 
@@ -85,12 +86,15 @@ Ophel Atlas 是 TypeScript + React 18 + Plasmo 的浏览器扩展，同时支持
 - 修改 background 消息时，使用 `src/utils/messaging.ts` 的常量，避免散落字符串。
 - 跨扩展和油猴的能力差异必须通过 `src/platform/` 显式表达，不在业务代码里分散判断。
 - 修改内置站点适配器默认配置（`*-config.ts`）时，对应 `*_CONFIG_VERSION` 仅需在同一个发版周期内相对上个 release 版本加 1（使旧缓存 patch 失效），无需在同一次发版的多次修改或 commit 中重复累加。
+- 内置适配器的站点能力可由适配器类命令式实现（如覆写 `getPanelAvoidanceConfig()`、独立导出模块 `notebook-export.ts`），`capabilities` 声明不要求都有对应的声明式配置字段；"能力 ⇒ 配置字段" 的强校验只适用于 SitePack manifest / 远程 patch 等 JSON 层。内置配置校验报错时，先确认该能力的实现方式再动校验规则；禁止通过增删站点 `capabilities` 或配置字段来"修"校验，那会直接改变线上功能。
+- 修改 `feature-capabilities.ts` 能力表、内置 `*-config.ts` 结构或 `declarative/validate.ts` 校验规则后，必须运行 `pnpm adapters:validate`，确认全部内置配置通过校验再交付。教训：v1.3.3 曾因缺少该检查，16 个内置配置全部校验失败却静默发布，导致所有站点的缓存 patch 机制失效。
+- 声明式配置（SitePack manifest / 远程 patch / 用户覆盖）是纯 JSON，禁止函数值；`transformValue` 等函数字段只允许出现在内置 TS 配置中，由校验器的内置模式放行。
 - 修改 `src/platform/`、存储适配、内容脚本入口、样式注入或核心初始化时，必须同时考虑浏览器扩展和油猴脚本；高风险变更优先验证 `pnpm build` 和 `pnpm build:userscript`。
 
 ## UI 与 CSS 规则
 
-- `DESIGN.md` 是本项目 UI 与交互规范的唯一入口；触及 UI、交互、主题、排版、动效时按其 `0. 使用方式` 执行。
-- Shadow DOM 样式注入、主题变量、Firefox 兼容等硬约束以 `DESIGN.md` 的 `9. 实现约束` 为准，机制细节见 `docs/developer/css-architecture.md`；不要在本文件或其他文档里另写一份。
+- `DESIGN.md` 是本项目 UI 与交互规范的唯一入口；触及 UI、交互、主题、排版、动效时按其附录 A「使用方式与代理执行约定」执行。
+- Shadow DOM 样式注入、主题变量、Firefox 兼容等硬约束以 `DESIGN.md` 的附录 B「实现约束」为准，机制细节见 `docs/developer/css-architecture.md`；不要在本文件或其他文档里另写一份。
 
 ## 排查优先读的文档
 
@@ -104,8 +108,7 @@ Ophel Atlas 是 TypeScript + React 18 + Plasmo 的浏览器扩展，同时支持
 
 ## 更新日志写法
 
-- 详细规范见 `docs/developer/conventions/changelog.md`；写更新日志前必读。
-- 核心禁令：中英文两份日志必须同步；只使用三类固定标题（New Features / Improvements / Bug Fixes 及对应中文）；说通俗人话，严禁出现虚拟滚动、DOM、离屏卸载等技术黑话与实现细节；新条目必须追加在 `[Unreleased]` 对应分类列表的最末尾，禁止插在首行；一个分支（一个 PR）只写一条日志，同一分支的多处相关改动必须合并为一条，禁止按站点或 commit 逐条罗列。
+写更新日志前必读 `docs/developer/conventions/changelog.md`（很短，规则和示例都在里面，这里不重复）。三条底线：一条一句话，不写细节和括号举例；同主题的多个 PR 合成一条；中英文两份同步。
 
 ## 提交与 PR
 

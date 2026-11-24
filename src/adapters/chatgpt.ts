@@ -2,10 +2,7 @@
  * ChatGPT 适配器 (chatgpt.com)
  */
 import { SITE_IDS } from "~constants"
-import {
-  chatgptNativeThemeCss,
-  ensureChatGPTThemeToggleStyle,
-} from "~styles/native-theme-adapters/chatgpt"
+import { applyChatGPTThemeMode, chatgptNativeThemeCss } from "~styles/native-theme-adapters/chatgpt"
 import {
   createExportAssetCollector,
   escapeMarkdownLinkText,
@@ -15,7 +12,7 @@ import {
   normalizeExportAssetUrl,
   type ExportAssetCollector,
 } from "~utils/export-assets"
-import { htmlToMarkdown, type ExportBundle } from "~utils/exporter"
+import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/exporter"
 import { hashTextForCache } from "~utils/text-hash"
 
 import {
@@ -43,6 +40,7 @@ import {
 import {
   CHATGPT_CONFIG,
   CHATGPT_CONFIG_VERSION,
+  CHATGPT_DIL_TABLE_WIDTH_SELECTOR,
   CHATGPT_HOME_UX_SCOPE,
   CHATGPT_NEW_UX_SCOPE,
   CHATGPT_NEW_UX_WIDTH_SELECTORS,
@@ -1192,6 +1190,9 @@ export class ChatGPTAdapter extends SiteAdapter {
           extraCss: "width: 100% !important; min-width: 0 !important;",
         },
         ...CHATGPT_NEW_UX_WIDTH_SELECTORS,
+        // 避免避让规则里继承的 --thread-content-max-width: 100% 把 DIL 表格拉满
+        // container query 容器（issue #1037）；px 目标值原样生效。
+        CHATGPT_DIL_TABLE_WIDTH_SELECTOR,
       ],
       insetSelectors: [
         {
@@ -1683,7 +1684,10 @@ export class ChatGPTAdapter extends SiteAdapter {
 
     // 会话页统一优先走 conversations 接口拿全量历史（markdown 源文本，公式/代码
     // 零损耗，无需滚动分页）；接口不可用或无法证明历史完整时回退滚动收集
-    const apiMessages = await this.collectApiExportMessageSnapshots(exportAssetCollector)
+    const apiCid = this.isUserConversationPage() ? this.getSessionId() : ""
+    const apiMessages = apiCid
+      ? await this.collectApiExportMessageSnapshots(apiCid, exportAssetCollector)
+      : null
     if (apiMessages?.length) {
       this.mountExportSnapshot(apiMessages)
       this.exportBundle = {
@@ -1728,6 +1732,18 @@ export class ChatGPTAdapter extends SiteAdapter {
     return { count: messages.length }
   }
 
+  supportsExportByConversationId(): boolean {
+    return true
+  }
+
+  protected async fetchConversationExportMessagesById(
+    context: ExportLifecycleContext,
+    collector?: ExportAssetCollector,
+  ): Promise<ExportMessage[] | null> {
+    const snapshots = await this.collectApiExportMessageSnapshots(context.conversationId, collector)
+    return snapshots?.map(({ role, content }) => ({ role, content })) ?? null
+  }
+
   async extractExportBundle(_context: ExportLifecycleContext): Promise<ExportBundle | null> {
     return this.exportBundle
   }
@@ -1753,12 +1769,12 @@ export class ChatGPTAdapter extends SiteAdapter {
    * 滚动收集）；接口是纯服务端数据源，与 DOM 世代无关，新老版本均可用。
    * 接口不可用或无法证明历史完整时返回 null，回退滚动收集。
    * 翻页：沿 page_info.start_cursor 向前（cursor 参数），直至 has_previous_page=false。
+   * cid 由调用方显式传入：导出目标可能不是当前页面显示的对话。
    */
   private async collectApiExportMessageSnapshots(
+    cid: string,
     collector?: ExportAssetCollector | null,
   ): Promise<ChatGPTExportMessageSnapshot[] | null> {
-    if (!this.isUserConversationPage()) return null
-    const cid = this.getSessionId()
     if (!cid) return null
 
     try {
@@ -3426,7 +3442,7 @@ export class ChatGPTAdapter extends SiteAdapter {
 
   /**
    * 切换 ChatGPT 主题
-   * 直接修改 localStorage.theme + html.className 实现即时无感切换
+   * 同步持久化偏好与宿主页主题，实现即时无感切换
    * @param targetMode 目标主题模式
    */
   async toggleTheme(targetMode: "light" | "dark"): Promise<boolean> {
@@ -3436,18 +3452,7 @@ export class ChatGPTAdapter extends SiteAdapter {
       localStorage.setItem("theme", targetMode)
 
       // 2. 即时视觉变化
-      // [LEGACY-CHATGPT-V1]: 旧版通过 html class 控制主题（class="dark" / "light"）
-      // [CHATGPT-APP-SHELL]: 新版主题完全由 html 的 data-theme / data-appearance-theme
-      // 属性驱动（class 固定为 chatgpt-theme），不存在 .dark class 选择器
-      const root = document.documentElement
-      if (root.hasAttribute("data-appearance-theme")) {
-        // 页面只内联了当前主题的 toggle 规则，需补全另一方向的开关变量才能即时换肤
-        ensureChatGPTThemeToggleStyle()
-        root.setAttribute("data-theme", targetMode)
-        root.setAttribute("data-appearance-theme", targetMode)
-      } else {
-        root.className = targetMode
-      }
+      applyChatGPTThemeMode(targetMode)
 
       // 3. 触发 storage 事件，通知其他可能监听的组件
       window.dispatchEvent(

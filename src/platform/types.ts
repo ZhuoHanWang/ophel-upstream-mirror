@@ -1,3 +1,4 @@
+import type { WebDAVAction, WebDAVConfig, WebDAVTransport, SyncResult } from "~types/webdav"
 /**
  * Platform Abstraction Layer - Type Definitions
  *
@@ -10,6 +11,7 @@ import type {
   SitePackOriginReferenceEntry,
 } from "~core/site-pack-origin-references"
 import type { SitePackOriginBinding } from "~core/site-pack-origin-bindings"
+import type { AIStudioModelsResponse } from "~utils/messaging"
 
 /**
  * 存储接口
@@ -163,6 +165,14 @@ export interface Platform {
   readonly type: "extension" | "userscript"
 
   /**
+   * WebDAV 请求与备份/恢复执行
+   */
+  readonly webdav: {
+    request: WebDAVTransport
+    runAction(action: WebDAVAction, config: WebDAVConfig, fileName?: string): Promise<SyncResult>
+  }
+
+  /**
    * 存储接口
    */
   readonly storage: PlatformStorage
@@ -203,7 +213,7 @@ export interface Platform {
   /**
    * 聚焦当前标签页/窗口
    */
-  focusWindow(): void
+  focusWindow(): Promise<void>
 
   /**
    * 打开新标签页
@@ -235,14 +245,26 @@ export interface Platform {
    * 在已保存的 Keys 列表中循环切换（Pro 优先）
    */
   switchNextClaudeKey(): Promise<{ success: boolean; keyName?: string; error?: string }>
+
+  /**
+   * 获取 AI Studio 可用模型列表（模型锁定设置用）。
+   * 扩展经 background 转发到已打开的 AI Studio 标签页；
+   * 油猴在当前页面（需为 aistudio.google.com）内直接读取适配器。
+   */
+  getAIStudioModels(): Promise<AIStudioModelsResponse>
 }
 
 /**
  * 平台可选能力
  */
 export type PlatformCapability =
+  | "windowFocus" // 生成完成后自动将窗口带回前台
+  | "watermarkRemoval" // 图片去水印
+  | "notifications" // 系统通知（不包含页面提示音和标题状态）
   | "cookies" // 读写 cookies
   | "permissions" // 动态权限
+  | "browserManagedHostPermissions" // 网站授权需在浏览器设置中管理
   | "tabs" // 跨标签页操作
   | "declarativeNetRequest" // 网络请求规则
   | "commands" // 浏览器命令（全局快捷键）
+  | "uninstallSurvey" // 卸载后自动打开问卷页（Safari 上 API 存在但不生效）

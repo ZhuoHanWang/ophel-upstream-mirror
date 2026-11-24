@@ -99,6 +99,7 @@ export class OutlineManager {
   private scrollPositionsStale: boolean = true
   private sources: OutlineSource[] = []
   private activeSourceId: string = "conversation"
+  private previousSessionId: string
 
   // State
   private minLevel: number = 1
@@ -163,6 +164,7 @@ export class OutlineManager {
     onShowUserQueriesChange?: (show: boolean) => void,
   ) {
     this.siteAdapter = adapter
+    this.previousSessionId = adapter.getSessionId()
     this.settings = settings
     this.onExpandLevelChange = onExpandLevelChange
     this.onShowUserQueriesChange = onShowUserQueriesChange
@@ -241,7 +243,9 @@ export class OutlineManager {
     }
 
     const shouldObserveSources =
-      this.settings.enabled && this.isActive && this.siteAdapter.supportsDynamicOutlineSources()
+      this.settings.enabled &&
+      (this.isActive || this.getNavigationContext() !== null) &&
+      this.siteAdapter.supportsDynamicOutlineSources()
 
     if (shouldObserveSources && !this.sourceObserver) {
       this.startSourceObserver()
@@ -550,6 +554,7 @@ export class OutlineManager {
   getBookmarkSessionId(sourceId = this.activeSourceId): string {
     const sessionId = this.siteAdapter.getSessionId()
     if (sourceId === "conversation") return sessionId
+    // 持久书签沿用稳定栏目键，正文指纹只用于临时导航和刷新。
     return `${sessionId}::${sourceId}`
   }
 
@@ -571,6 +576,10 @@ export class OutlineManager {
 
   getActiveSourceId(): string {
     return this.activeSourceId
+  }
+
+  getNavigationContext() {
+    return this.siteAdapter.getOutlineNavigationContext(this.activeSourceId)
   }
 
   setActiveSource(sourceId: string): void {
@@ -628,6 +637,7 @@ export class OutlineManager {
 
   // 收藏模式
   setBookmarkMode(enabled: boolean) {
+    if (enabled && !this.siteAdapter.supportsOutlineBookmarks()) return
     if (enabled && !this.bookmarkMode) {
       // 开启收藏模式：保存当前折叠状态
       this.preBookmarkModeState = this.saveTreeCollapsedState(this.tree)
@@ -853,8 +863,12 @@ export class OutlineManager {
 
   // Helper public method for UI
   toggleBookmark(node: OutlineNode) {
+    if (!this.siteAdapter.supportsOutlineBookmarks()) return
     const sessionId = this.getBookmarkSessionId()
-    const siteId = this.siteAdapter.getSiteId() // 站点标识
+    const siteInstanceKey = this.siteAdapter.getSiteInstanceKey() // 站点数据分区键
+    const legacySiteId = this.siteAdapter.canClaimLegacySiteData()
+      ? this.siteAdapter.getSiteId()
+      : undefined
     const cid = this.siteAdapter.getCurrentCid() || "" // 账号 ID
     const signature = this.generateSignature(node)
     // Use node.element.offsetTop if available, or current scroll position?
@@ -868,7 +882,7 @@ export class OutlineManager {
 
     // 切换收藏状态
     const store = useBookmarkStore.getState()
-    const existingId = store.getBookmarkId(sessionId, signature)
+    const existingId = store.getBookmarkId(sessionId, siteInstanceKey, signature, legacySiteId)
 
     if (existingId) {
       // 移除收藏
@@ -877,9 +891,10 @@ export class OutlineManager {
       node.bookmarkId = undefined
     } else {
       // 添加收藏
-      store.addBookmark(sessionId, siteId, cid, node, signature, scrollTop)
+      store.addBookmark(sessionId, siteInstanceKey, cid, node, signature, scrollTop)
       node.isBookmarked = true
-      node.bookmarkId = store.getBookmarkId(sessionId, signature) || undefined
+      node.bookmarkId =
+        store.getBookmarkId(sessionId, siteInstanceKey, signature, legacySiteId) || undefined
     }
 
     // 直接通知 UI 更新，不重建树（避免折叠状态被重置）
@@ -932,6 +947,15 @@ export class OutlineManager {
    * 立即 refresh 抓到的还是旧 DOM，所以排几个延迟点）。
    */
   handleUrlChange(): void {
+    const sessionId = this.siteAdapter.getSessionId()
+    if (
+      sessionId !== this.previousSessionId &&
+      this.getNavigationContext() !== null &&
+      this.sources.some((source) => source.id === "conversation")
+    ) {
+      this.activeSourceId = "conversation"
+    }
+    this.previousSessionId = sessionId
     const routeVersion = ++this.routeChangeVersion
 
     // 取消所有待执行的 refresh（包括防抖的），避免旧路由的 refresh 在新路由渲染后触发
@@ -979,15 +1003,10 @@ export class OutlineManager {
     const liveSettings = useSettingsStore.getState().settings
     const showWordCount = liveSettings?.features?.outline?.showWordCount ?? false
 
-    // 新对话页的欢迎/推荐内容可能命中对话容器选择器，其中的标题不是真实对话结构。
     // 对话源在新对话落地页直接视为空（含书签合并，避免幽灵书签重新撑起树），
     // 让空态与下游消费方（复制大纲、页内收藏）行为一致；文档源不受影响。
-    // URL 不跳转的临时对话（Claude 隐身、Gemini 临时对话）发消息后 DOM 已有用户提问，
-    // 此时不抑制，大纲正常工作。
     const suppressConversationOutline =
-      this.activeSourceId === "conversation" &&
-      (this.siteAdapter.isNewConversation?.() ?? false) &&
-      !(this.siteAdapter.hasUserMessagesInDom?.() ?? false)
+      this.activeSourceId === "conversation" && this.siteAdapter.isNewConversationLanding()
 
     let outlineData = suppressConversationOutline
       ? []
@@ -999,7 +1018,15 @@ export class OutlineManager {
         )
     // --- Merge Bookmarks ---
     const sessionId = this.getBookmarkSessionId()
-    const bookmarks = useBookmarkStore.getState().getBookmarksBySession(sessionId)
+    const bookmarks = this.siteAdapter.supportsOutlineBookmarks()
+      ? useBookmarkStore
+          .getState()
+          .getBookmarksBySession(
+            sessionId,
+            this.siteAdapter.getSiteInstanceKey(),
+            this.siteAdapter.canClaimLegacySiteData() ? this.siteAdapter.getSiteId() : undefined,
+          )
+      : []
     this.ghostBookmarkIds = new Set()
 
     if (!suppressConversationOutline && bookmarks.length > 0) {
@@ -1153,7 +1180,7 @@ export class OutlineManager {
     const showWordCountFlag = showWordCount ? "wc:1" : "wc:0"
     const sessionIdForKey = this.siteAdapter.getSessionId() || "no-session"
     const pathname = typeof window !== "undefined" ? window.location.pathname : ""
-    const sessionScopeKey = `${this.siteAdapter.getSiteId()}:${sessionIdForKey}:${pathname}:${this.activeSourceId}`
+    const sessionScopeKey = `${this.siteAdapter.getSiteId()}:${sessionIdForKey}:${pathname}:${this.siteAdapter.getOutlineContentId(this.activeSourceId)}`
     const mixer = createDjb2Mixer()
     mixer.mix(sessionScopeKey)
     mixer.mix("|")

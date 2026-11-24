@@ -15,6 +15,8 @@ import {
   MSG_CHECK_REMOTE_CONFIG,
   MSG_ENSURE_SITE_PACK_BINDING_ORIGIN,
   MSG_ENSURE_SITE_PACK_ORIGINS,
+  MSG_FOCUS_TAB,
+  MSG_GET_AISTUDIO_MODELS,
   MSG_GET_REMOTE_CONFIG_STATE,
   MSG_IGNORE_REMOTE_CONFIG_PATCH,
   MSG_CLEAR_REMOTE_CONFIG_CACHE,
@@ -23,13 +25,22 @@ import {
   MSG_REMOVE_LOCAL_REMOTE_CONFIG_PATCH,
   sendToBackground,
 } from "~utils/messaging"
-// KaTeX 样式文本必须静态导入：Parcel 对 content script 的动态 import
-// 通过向页面注入 <script> 加载 chunk，chunk 在主世界执行并注册模块，
-// 隔离世界的 bundle.root 找不到该模块（Cannot find module）。
-import { getKatexStylesText as resolveKatexStylesText } from "../katex"
-import { renderKatexToMathML, renderKatexToString } from "../katex-render"
+// KaTeX 实现经 katex-registry 注入：需要公式能力的入口（content script
+// main、ui-entry）显式引入 ~platform/katex-render（与 ~platform/katex）
+// 完成注册；其余入口不打包 katex（约 250KB），platform.math 在此走兜底输出。
+// 不能对 content script 使用动态 import：Parcel 会向页面注入 <script>
+// 加载 chunk，chunk 在主世界执行并注册模块，隔离世界的 bundle.root
+// 找不到该模块（Cannot find module）。
+import {
+  getKatexRenderer,
+  getKatexStylesProvider,
+  renderKatexFallbackMathML,
+  renderKatexFallbackString,
+} from "../katex-registry"
+import { extensionWebDAV } from "./webdav"
 import { extensionStorage } from "./storage"
 import { startCompletionPolling } from "./completion-polling"
+import { extensionCapabilities } from "./browser-policy"
 
 export { extensionStorage }
 
@@ -47,12 +58,28 @@ export const platform: Platform = {
   type: "extension",
 
   storage: extensionStorage,
+  webdav: extensionWebDAV,
 
   math: {
-    renderKatexToString,
-    renderKatexToMathML,
+    renderKatexToString(content, options) {
+      return (
+        getKatexRenderer()?.renderKatexToString(content, options) ??
+        renderKatexFallbackString(content, options)
+      )
+    },
+    renderKatexToMathML(content, options) {
+      return (
+        getKatexRenderer()?.renderKatexToMathML(content, options) ??
+        renderKatexFallbackMathML(content, options)
+      )
+    },
     async getKatexStylesText() {
-      return resolveKatexStylesText()
+      const provider = getKatexStylesProvider()
+      if (!provider) {
+        console.warn("[Ophel] KaTeX styles requested but no provider registered")
+        return ""
+      }
+      return provider()
     },
   },
 
@@ -206,6 +233,9 @@ export const platform: Platform = {
   },
 
   notify(options: NotifyOptions): void {
+    if (!extensionCapabilities.notifications) {
+      throw new Error("System notifications are not supported by this extension target")
+    }
     chrome.runtime.sendMessage({
       type: "SHOW_NOTIFICATION",
       title: options.title,
@@ -220,17 +250,19 @@ export const platform: Platform = {
     return path ? chrome.runtime.getURL(path) : undefined
   },
 
-  focusWindow(): void {
-    chrome.runtime.sendMessage({ type: "FOCUS_TAB" })
+  async focusWindow(): Promise<void> {
+    const response = await sendToBackground({ type: MSG_FOCUS_TAB })
+    if (!response?.success) {
+      throw new Error(response?.error || "Window focus request failed")
+    }
   },
 
   openTab(url: string): void {
     chrome.runtime.sendMessage({ type: "OPEN_URL", url })
   },
 
-  hasCapability(_cap: PlatformCapability): boolean {
-    // 扩展版支持所有能力
-    return true
+  hasCapability(cap: PlatformCapability): boolean {
+    return extensionCapabilities[cap]
   },
 
   async getClaudeSessionKey() {
@@ -247,5 +279,9 @@ export const platform: Platform = {
 
   async switchNextClaudeKey() {
     return chrome.runtime.sendMessage({ type: "SWITCH_NEXT_CLAUDE_KEY" })
+  },
+
+  async getAIStudioModels() {
+    return sendToBackground({ type: MSG_GET_AISTUDIO_MODELS })
   },
 }

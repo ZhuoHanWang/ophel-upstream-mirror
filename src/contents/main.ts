@@ -22,12 +22,18 @@ import {
   initUrlChangeObserver,
   destroyCoreModules,
   handleClearAllData,
-  startPageUrlChangeBroadcaster,
   subscribeModuleUpdates,
   type ModulesContext,
 } from "~core/modules-init"
+import { startPageUrlChangeBroadcaster } from "~core/page-url-change-broadcaster"
+// KaTeX 渲染器与样式经自注册注入 platform.math；本入口承担复制/导出/
+// 用户消息公式渲染，必须静态打包（Parcel 动态 import 在 content script
+// 中不可靠），在此显式引入完成注册
+import "~platform/katex-render"
+import "~platform/katex"
 import { APP_DISPLAY_NAME } from "~utils/config"
 import { INTER_LOCAL_FONT_FACE, getPlatformFontFamily } from "~utils/font"
+import { initI18n } from "~utils/i18n"
 import { EVENT_PAGE_URL_CHANGE } from "~utils/messaging"
 import { useBookmarkStore } from "~stores/bookmarks-store"
 import { useClaudeSessionKeysStore } from "~stores/claude-sessionkeys-store"
@@ -452,6 +458,7 @@ if (!window.__ophelExtensionUpdateMessageListenerInstalled && typeof chrome !== 
 export const config: PlasmoCSConfig = {
   matches: [
     "https://gemini.google.com/*",
+    "https://notebook.google.com/*",
     "https://business.gemini.google/*",
     "https://aistudio.google.com/*",
     "https://grok.com/*",
@@ -459,6 +466,7 @@ export const config: PlasmoCSConfig = {
     "https://chatgpt.com/*",
     "https://claude.ai/*",
     "https://www.doubao.com/*",
+    "https://www.dola.com/*",
     "https://ima.qq.com/*",
     "https://chat.deepseek.com/*",
     "https://www.kimi.com/*",
@@ -469,6 +477,8 @@ export const config: PlasmoCSConfig = {
     "https://qianwen.com/*",
     "https://yuanbao.tencent.com/*",
     "https://chat.z.ai/*",
+    "https://zchat.z.ai/*",
+    "https://www.zchat.z.ai/*",
   ],
   run_at: "document_idle",
 }
@@ -631,9 +641,8 @@ function initializeOphel() {
         adapter.afterPropertiesSet({})
 
         const siteId = adapter.getSiteId()
-        const siteInstanceKey = adapter.getSiteInstanceKey()
         if (adapter.canClaimLegacySiteData()) {
-          claimLegacySiteSettings(siteId, siteInstanceKey)
+          claimLegacySiteSettings(siteId, adapter.getSiteSettingsKey())
         }
         const settings = getSettingsState()
 
@@ -642,7 +651,6 @@ function initializeOphel() {
           adapter,
           settings,
           siteId,
-          siteInstanceKey,
           isStale: () => generation !== initGeneration || activeAdapterInstance !== adapter,
         }
 
@@ -696,6 +704,9 @@ function initializeOphel() {
 }
 
 async function bootstrapOphel() {
+  // 语言资源需先于核心模块就绪：会话管理器依赖全语言「未命名会话」
+  // 词表做标题识别，store 播种/归一也依赖本地化文案
+  await initI18n()
   await initAdapterRegistry()
   registerBackgroundMessageListener()
   initializeOphel()

@@ -231,7 +231,13 @@ export class InlineBookmarkManager {
       // 生成签名和检查是否已收藏
       const sessionId = this.outlineManager.getBookmarkSessionId(sourceId)
       const signature = this.outlineManager.getSignature(item, sourceId)
-      const isBookmarked = bookmarkStore.getBookmarkId(sessionId, signature) !== null
+      const isBookmarked =
+        bookmarkStore.getBookmarkId(
+          sessionId,
+          this.adapter.getSiteInstanceKey(),
+          signature,
+          this.adapter.canClaimLegacySiteData() ? this.adapter.getSiteId() : undefined,
+        ) !== null
 
       // 2. 注入图标。虚拟滚动可能复用 DOM 元素承载不同消息，
       // 所以不能只按元素去重，还要确认签名仍然一致。
@@ -399,12 +405,7 @@ export class InlineBookmarkManager {
     if (includeAdapterScan) {
       // 与 OutlineManager 的新对话页抑制保持一致：落地页欢迎内容命中的标题
       // 不是真实对话结构，不给它们注入收藏图标，避免产生永不匹配的垃圾书签。
-      // URL 不跳转的临时对话（Claude 隐身、Gemini 临时对话）发消息后有用户提问，
-      // 此时不抑制。
-      const suppressLandingScan =
-        (this.adapter.isNewConversation?.() ?? false) &&
-        !(this.adapter.hasUserMessagesInDom?.() ?? false)
-      if (!suppressLandingScan) {
+      if (!this.adapter.isNewConversationLanding()) {
         pushItems(this.adapter.getInlineBookmarkItems(), "conversation")
       }
     }
@@ -456,13 +457,24 @@ export class InlineBookmarkManager {
   ) {
     const bookmarkStore = useBookmarkStore.getState()
     const sessionId = this.outlineManager.getBookmarkSessionId(sourceId)
-    const siteId = this.adapter.getSiteId()
+    const siteInstanceKey = this.adapter.getSiteInstanceKey()
+    const legacySiteId = this.adapter.canClaimLegacySiteData()
+      ? this.adapter.getSiteId()
+      : undefined
     const cid = this.adapter.getCurrentCid() || ""
 
     const scrollContainer = this.adapter.getOutlineScrollContainer(sourceId)
     const scrollTop = (item.element as HTMLElement).offsetTop + (scrollContainer?.scrollTop || 0)
 
-    bookmarkStore.toggleBookmark(sessionId, siteId, cid, item, signature, scrollTop)
+    bookmarkStore.toggleBookmark(
+      sessionId,
+      siteInstanceKey,
+      cid,
+      item,
+      signature,
+      scrollTop,
+      legacySiteId,
+    )
   }
 
   /**
@@ -472,6 +484,10 @@ export class InlineBookmarkManager {
     if (this.displayMode === "hidden") return
 
     const bookmarkStore = useBookmarkStore.getState()
+    const siteInstanceKey = this.adapter.getSiteInstanceKey()
+    const legacySiteId = this.adapter.canClaimLegacySiteData()
+      ? this.adapter.getSiteId()
+      : undefined
 
     const icons = DOMToolkit.query(`.${ICON_CLASS}`, {
       all: true,
@@ -485,7 +501,8 @@ export class InlineBookmarkManager {
       if (!signature) return
 
       const sessionId = this.outlineManager.getBookmarkSessionId(sourceId)
-      const isBookmarked = bookmarkStore.getBookmarkId(sessionId, signature) !== null
+      const isBookmarked =
+        bookmarkStore.getBookmarkId(sessionId, siteInstanceKey, signature, legacySiteId) !== null
       const hasClass = wrapper.classList.contains(ICON_BOOKMARKED_CLASS)
 
       if (isBookmarked !== hasClass) {

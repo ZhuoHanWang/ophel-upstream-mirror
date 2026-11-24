@@ -1,3 +1,5 @@
+import { outlineSourceMessages } from "../outline-sources"
+
 export const ru = {
   panelTitle: "Ophel",
 
@@ -17,6 +19,26 @@ export const ru = {
     "Нажимая кнопку выше, вы подтверждаете, что прочитали, поняли и принимаете изложенное выше.",
   disclaimerContribute: "Участвовать",
 
+  // Тур по панели при первом запуске
+  onboardingTourAriaLabel: "Тур по панели",
+  onboardingTourStepOf: "Шаг {current} из {total}",
+  onboardingTourOutlineTitle: "Содержание",
+  onboardingTourOutlineDesc:
+    "Разбирает структуру диалога в реальном времени. Клик по пункту — переход, есть поиск и закладки.",
+  onboardingTourConversationsTitle: "Чаты",
+  onboardingTourConversationsDesc:
+    "Чаты с сайта автоматически попадают сюда. Раскладывайте их по папкам и тегам, находите в любой момент.",
+  onboardingTourPromptsTitle: "Промпты",
+  onboardingTourPromptsDesc:
+    "Сохраняйте частые промпты как шаблоны и вставляйте в один клик — с переменными и отправкой очередью.",
+  onboardingTourSettingsTitle: "Настройки",
+  onboardingTourSettingsDesc:
+    "Темы, горячие клавиши, резервные копии и адаптация сайтов — за этой шестерёнкой.",
+  onboardingTourSkip: "Пропустить",
+  onboardingTourPrev: "Назад",
+  onboardingTourNext: "Далее",
+  onboardingTourDone: "Начать",
+
   tabPrompts: "Промпты",
   tabSettings: "Настройки",
 
@@ -29,12 +51,18 @@ export const ru = {
   navPageContent: "Контент",
   navFeatures: "Функции",
   navPermissions: "Доступа",
-  navBackup: "Данные",
+  navBackup: "Данные и разрешения",
   navAbout: "О проекте",
+  navBack: "Назад",
 
   // ======== Options Page Titles & Descriptions ========
   // Site Settings
-  siteSettingsPageDesc: "Настройка макета и обработки контента для каждого сайта",
+  siteSettingsPageDesc:
+    "Настройка макета страницы, блокировки модели и специальных функций для каждого сайта",
+  siteSelectorLabel: "Настраиваемый сайт",
+  siteSettingsOtherSiteHint: "Настройка {site}; изменения не затронут текущий сайт",
+  currentSiteBadge: "Текущий сайт",
+  siteExclusiveSettingsLabel: "Специальные настройки",
   communitySitePackBadge: "Пакет сообщества (основные функции)",
   communitySitePackDesc:
     "Этот сайт поддерживается пакетом сообщества. Отображаются только поддерживаемые им функции.",
@@ -53,8 +81,7 @@ export const ru = {
   sitePacksOpenSite: "Открыть сайт",
   sitePacksTabBuiltin: "Встроенные сайты",
   builtinSitesDesc:
-    "Управляйте тем, на каких встроенных ИИ-сайтах работает Ophel. После отключения панель и все улучшения больше не загружаются на этом сайте; перезагрузите открытые страницы, чтобы изменение полностью вступило в силу",
-  builtinSiteBadge: "Встроенный",
+    "Управляйте тем, на каких встроенных ИИ-сайтах работает Ophel. После отключения панель и все улучшения больше не загружаются на этом сайте; перезагрузите открытые страницы, чтобы изменение полностью вступило в силу. Перетаскивайте сайты, чтобы изменить их порядок в быстром доступе всплывающего окна",
   builtinSiteCurrentBadge: "Текущий сайт",
   builtinSiteEnabledToast: "{site} снова включён",
   builtinSiteDisabledToast:
@@ -79,7 +106,6 @@ export const ru = {
   sitePacksSourceRegistry: "Онлайн-каталог",
   sitePacksSourceLocal: "Локальный импорт",
   sitePacksStatusAvailable: "Доступен",
-  sitePacksStatusMatchRequired: "Требуется правило",
   sitePacksStatusDisabled: "Отключён",
   sitePacksStatusIncompatible: "Несовместим",
   sitePacksStatusPackMissing: "Пакет отсутствует",
@@ -120,7 +146,7 @@ export const ru = {
   sitePacksCustomOriginsTitle: "Добавить свой сайт",
   sitePacksCustomOriginsDesc:
     "Добавьте собственный ИИ-сайт (например, Open WebUI) и выберите пакет, который его поддерживает.",
-  sitePacksCustomOriginLabel: "HTTPS-домен",
+  sitePacksCustomOriginLabel: "Адрес сайта",
   sitePacksCustomOriginPlaceholder: "https://chat.example.com",
   sitePacksBindingPackLabel: "Пакет",
   sitePacksBindingPackPlaceholder: "Выберите установленный пакет",
@@ -146,12 +172,8 @@ export const ru = {
   sitePacksMatchGuideAction: "Открыть инструкцию",
   sitePacksBindingPackRequired: "Сначала выберите установленный пакет.",
 
-  generalPageDesc: "Настройте поведение расширения и интерфейс",
-  appearancePageDesc: "Персонализация стилей и тем",
   pageContentPageDesc: "Настройка макета страницы и отображения контента",
-  featuresPageDesc: "Настройка функциональных модулей",
-  permissionsPageDesc: "Просмотр и управление разрешениями расширения.",
-  backupPageDesc: "Управление резервным копированием и облачной синхронизацией",
+  backupPageDesc: "Управление резервным копированием, облачной синхронизацией и разрешениями",
   aboutPageDesc: "Преимущества ИИ под рукой.",
   tsPlasmoDesc: "Фреймворк для браузерных расширений",
   tsReactDesc: "Библиотека интерфейса",
@@ -172,20 +194,36 @@ export const ru = {
   granted: "Разрешено",
   notGranted: "Запрещено",
   revoke: "Отозвать",
+  revokePermissionTitle: "Отозвать разрешение",
   grant: "Разрешить",
   allowRecommended: "Разрешить (рекомендуется)",
   required: "Обязательно",
+  permissionCheckFailed: "Не удалось проверить разрешения. Обновите статус и повторите попытку.",
+  safariWebsiteAccess: "Доступ к сайтам",
+  safariWebsiteAccessDesc:
+    "Используется для синхронизации WebDAV, экспорта изображений и вложений и доступа пакетов сайтов. В Safari можно разрешить только нужные сайты.",
+  safariWebsiteAccessManaged: "Управляется Safari",
+  safariAllWebsitesAllowed: "Все сайты разрешены",
+  safariWebsiteAccessGuide: "Показать инструкции для Safari",
+  safariWebsiteAccessStep1: "Откройте Safari → Настройки → Расширения и выберите Ophel Atlas.",
+  safariWebsiteAccessStep2:
+    "Нажмите «Изменить веб-сайты…» и разрешите нужные сайты. Для доступа ко всем сайтам нажмите «Всегда разрешать на каждом веб-сайте…» и подтвердите.",
+  safariWebsiteAccessStep3:
+    "Изменить или отозвать доступ можно в разделе «Веб-сайты → Ophel Atlas». Затем вернитесь в Ophel и нажмите «Обновить статус».",
+  safariWebsiteAccessScopeHint:
+    "Здесь проверяется только доступ ко всем сайтам. Сайты, разрешённые отдельно, остаются доступны даже без общего разрешения.",
   permissionWebdavAccess: "Доступ к расширенным функциям",
   permissionWebdavAccessDesc:
-    "Доступ ко всем сайтам. Нужен для WebDAV, удаления водяных знаков и работы установленных Site Pack на целевых сайтах без запросов по каждому сайту.",
+    "Разрешить Ophel доступ к ресурсам разных сайтов для синхронизации WebDAV, удаления водяных знаков с изображений ИИ, экспорта изображений и вложений из диалогов, а также запуска Site Pack без запросов для каждого сайта.",
 
   // Required permissions
   permissionStorage: "Хранилище",
   permissionStorageDesc: "Для сохранения настроек, промптов и истории чатов.",
   permissionNotifications: "Уведомления",
-  permissionNotificationsDesc: "Опционально. Для уведомлений о завершении ответа ИИ.",
+  permissionNotificationsDesc: "Отправлять уведомление на рабочий стол после завершения ответа ИИ",
   permissionCookies: "Управление Cookie",
-  permissionCookiesDesc: "Для быстрого переключения сессий (SessionKey) в Claude.",
+  permissionCookiesDesc:
+    "Читать и переключать cookie Session Key на claude.ai для импорта, проверки и быстрого переключения аккаунтов Claude",
   permissionTabs: "Вкладки",
   permissionTabsDesc: "Опционально. Для определения статуса вкладок и управления сессиями.",
   permissionDNR: "Правила сети",
@@ -220,21 +258,14 @@ export const ru = {
   layoutSettingsTitle: "Управление шириной",
   tabLayout: "Макет",
   tabModelLock: "Замок модели",
-  tabGemini: "Gemini",
   enablePageWidthDesc: "Настройте максимальную ширину чата",
   userQueryWidthSettings: "Ширина запроса",
   scrollSettings: "Прокрутка",
   contentProcessing: "Обработка контента",
-  contentProcessingDesc: "Как обрабатывать ответы ИИ",
   interactionEnhance: "Улучшение интерфейса",
-  interactionEnhanceDesc: "Улучшенные таблицы и формулы",
   exportSettings: "Экспорт",
 
   // ======== Features ========
-  outlineSettingsDesc: "Настройка генерации содержания",
-  outlineUpdateIntervalDesc: "Интервал обновления (сек.)",
-  conversationsSettingsDesc: "Синхронизация и отображение",
-  readingHistoryDesc: "Запоминать позицию чтения",
   day: "день",
   days: "дней",
   forever: "Всегда",
@@ -256,8 +287,7 @@ export const ru = {
   aboutDescription:
     "{appName} — браузерное расширение для ИИ-платформ вроде ChatGPT, Claude, Gemini, DeepSeek и Doubao, расширяемое на другие сайты пакетами адаптеров (JSON-правил). Оно предлагает управление диалогами, экспорт в нескольких форматах, умные оглавления, глобальный поиск и очереди промптов, а также восстановление прогресса чтения, рендеринг и копирование формул, уведомления о завершении, блокировку модели и настройку макета. Темы, дзен-режим и синхронизация WebDAV делают работу с ИИ комфортнее.",
   aboutSupportedPlatforms: "Поддерживаемые платформы",
-  aboutSupportedPlatformsDesc:
-    "Сейчас поддерживается {count} AI-платформ, синхронизированных с определением сайта и быстрым доступом в popup.",
+  aboutSupportedPlatformsDesc: "Сейчас поддерживается {count} AI-платформ.",
   projectLinks: "Ссылки",
   githubRepository: "Репозиторий GitHub",
   githubDesc: "Поставьте звезду репозиторию, чтобы поддержать развитие",
@@ -266,6 +296,7 @@ export const ru = {
   websiteDesc: "Документация и руководства",
   visitWebsite: "Перейти на сайт",
   rateAndReview: "Нравится Ophel?",
+  rateAndReviewAction: "Оценить Ophel",
   rateDesc: "Если вам нравится Ophel, пожалуйста, поставьте нам 5 звезд! Это очень помогает нам.",
   chromeStore: "Интернет-магазин Chrome",
   firefoxAddons: "Дополнение Firefox",
@@ -289,26 +320,16 @@ export const ru = {
   // ======== Common Buttons/Labels ========
   tabBehaviorTitle: "Поведение",
   notificationSettings: "Действия после завершения",
-  usageMonitorSettingsTitle: "Локальный счетчик использования и оценка",
-  usageMonitorSettingsDesc:
-    "Показывает рядом с полем ввода локальное число отправок, прогресс по порогам и примерные оценки токенов.",
-  usageMonitorExplainLocalOnly:
-    "Примечание: это только локальная оценка. Расширение не знает официальный оставшийся лимит или реальное серверное ограничение.",
-  usageMonitorExplainNoBackend:
-    "Поведение: счетчики сохраняются только локально, а рядом с полем ввода показывается легкая панель. Никакое дополнительное состояние в бэкенд сайта не записывается.",
-  usageMonitorExplainReset:
-    "Сброс: фактическое время сброса лимитов на платформе может меняться и не всегда совпадает с местной полночью. Автосброс по умолчанию выключен; ручной сброс безопаснее.",
-  usageMonitorExplainRender:
-    "Панель отображается над текущим полем ввода и резервирует место для содержимого страницы. Если сразу после включения она отображается некорректно, обновление страницы обычно стабилизирует верстку.",
-  usageMonitorEnabledLabel: "Включить локальный счетчик и оценку для продвинутых моделей",
+  usageMonitorSettingsTitle: "Оценка использования продвинутых моделей",
+  usageMonitorEnabledLabel: "Показывать оценку использования",
   usageMonitorEnabledDesc:
-    "Использует легкую локальную панель рядом с полем ввода, чтобы оценивать использование текущего аккаунта без изменения поведения сайта.",
-  usageMonitorDailyLimitLabel: "Оценочный дневной лимит диалогов",
+    "Показывает над полем ввода число отправок, посчитанных на этом устройстве, и примерную оценку токенов. Ophel не видит реальный лимит сайта, поэтому цифры ориентировочные. Если отображение сбилось, обновите страницу.",
+  usageMonitorDailyLimitLabel: "Дневной лимит отправок",
   usageMonitorDailyLimitDesc:
-    "Используется для порогов предупреждения 80% / 100%. Это только локальная оценка.",
-  usageMonitorAutoResetLabel: "Включить автосброс",
+    "Предупреждает при достижении 80% и 100% этого значения. Это ваш собственный ориентир, а не реальный лимит сайта.",
+  usageMonitorAutoResetLabel: "Сбрасывать автоматически каждый день",
   usageMonitorAutoResetDesc:
-    "Экспериментально: автоматически сбрасывает счетчик при смене локальной даты. По умолчанию выключено, так как фактическое время сброса на платформе может отличаться.",
+    "Сбрасывает счётчик каждый день в полночь по местному времени. Сайт может сбрасывать лимит в другое время, поэтому по умолчанию выключено.",
   usageMonitorTodayUsed: "Использовано сегодня",
   usageMonitorLocallyUsed: "Учтено локально",
   usageMonitorInputChars: "Символы ввода",
@@ -324,7 +345,7 @@ export const ru = {
   usageMonitorManualMode: "Ручной режим",
   usageMonitorChartTitle: "История использования",
   usageMonitorChartDesc:
-    "Собрано из локальных событий отправки. Просматривайте количество или примерные токены по часам, дням или месяцам.",
+    "Показывает число отправок или примерные токены по часам, дням и месяцам на основе записей, хранящихся на этом устройстве.",
   usageMonitorChartHour: "Час",
   usageMonitorChartDay: "День",
   usageMonitorChartMonth: "Месяц",
@@ -337,26 +358,22 @@ export const ru = {
   usageMonitorChartMetricConversation: "Загруженный контекст",
   usageMonitorChartMetricOutput: "Токены вывода",
   usageMonitorChartDelta: "к предыдущему",
+  usageMonitorChartMax: "Макс.",
   usageMonitorChartMaxConversation: "Макс. загруженный контекст",
   usageMonitorChartMaxRequest: "Макс. один запрос",
   usageMonitorChartMaxRoundTrip: "Макс. один цикл",
   usageMonitorChartMaxOutput: "Макс. один вывод",
-  usageMonitorChartScrollHint: "Прокручивайте горизонтально, чтобы увидеть всю временную шкалу",
   usageMonitorChartEmpty: "Истории пока нет",
   enablePrerequisiteToast: "Сначала включите «{setting}»",
-  privacyModeTitle: "Приватность",
+  privacyModeTitle: "Приватность вкладок",
   collapsedButtonsOrderTitle: "Кнопки",
   quickButtonsOpacityLabel: "Непрозрачность быстрых кнопок",
-  quickButtonsOpacityDesc: "Настройте общую непрозрачность группы быстрых кнопок",
   quickButtonsProximityRadiusLabel: "Дальность обнаружения",
   quickButtonsProximityRadiusDesc:
     "Автоматически разворачивает кнопки, когда курсор входит в эту зону (px). 0 — только при прямом наведении",
   quickButtonsHideWhenPanelOpenLabel: "Скрыть кнопки при открытой панели",
-  quickButtonsHideWhenPanelOpenDesc:
-    "Автоматически скрывает группу быстрых кнопок при открытии панели; восстанавливается при закрытии",
 
   quickButtonsBehaviorTitle: "Поведение быстрых кнопок",
-  quickButtonsBehaviorDesc: "Настройка внешнего вида и поведения группы быстрых кнопок",
   // ======== Continue existing translations ========
   searchPlaceholder: "Поиск промптов...",
   addPrompt: "Новый промпт",
@@ -373,7 +390,7 @@ export const ru = {
   tip1: "Удерживайте {modifier} для режима прозрачности — взаимодействие с контентом под панелью",
 
   tip3: "{shortcut} показывает {link}",
-  tip4: "{shortcut} — {link} по всему содержимому",
+  tip4: "{shortcut} — {link} по оглавлению, диалогам, промптам и настройкам",
   tipGlobalSearchLink: "глобальный поиск",
   tipShortcutsLink: "все горячие клавиши",
   tip5: "Устанавливайте пакеты в разделе {sitePacks}, чтобы использовать Ophel на других ИИ-сайтах",
@@ -396,12 +413,16 @@ export const ru = {
   confirm: "ОК",
   export: "Экспорт",
   clear: "Очистить",
+  more: "Ещё",
+  default: "По умолчанию",
+  unknown: "Неизвестно",
+  settingsTabsScrollLeft: "Прокрутить вкладки влево",
+  settingsTabsScrollRight: "Прокрутить вкладки вправо",
   error: "Ошибка",
   operationFailed: "Операция не удалась",
   deleteSuccess: "Удалено успешно",
   deleteError: "Не удалось удалить",
   loadFailed: "Не удалось загрузить",
-  selectFileOrPasteFirst: "Сначала выберите файл или вставьте содержимое",
   restoreError: "Не удалось восстановить",
   backupRestoreConfirmMsg:
     'Восстановить резервную копию "{name}"? Текущие данные будут перезаписаны, открытые страницы ИИ будут обновлены.',
@@ -409,14 +430,14 @@ export const ru = {
     'Удалить облачную резервную копию "{name}"? Это действие необратимо.',
   insertFailed: "Не удалось вставить",
   maximize: "Развернуть",
-  browse: "Обзор...",
+  restoreWindow: "Восстановить",
   clearAllData: "Удалить все",
-  clearAllDataDesc: "Внимание: Все настройки и данные будут стерты.",
-  clearAllDataConfirm: "Удалить все данные? Это действие необратимо.",
+  clearAllDataDesc: "Безвозвратно удаляет все локальные настройки, промпты и чаты.",
+  clearAllDataConfirm:
+    "Удалить все данные? Это действие необратимо. Сначала экспортируйте резервную копию.",
   clearSuccess: "Очищено, перезагрузка...",
   defaultDir: "Папка по умолчанию",
   dangerZone: "Опасная зона",
-  dangerZoneDesc: "Необратимые действия",
   anchorPoint: "Якорь",
   updateAnchor: "Обновить якорь",
   goToAnchor: "Вернуться к якорю",
@@ -459,9 +480,9 @@ export const ru = {
   promptMergeSuccess: "Готово: {updated} обновлено, {added} новых",
   promptDeleteConfirm: "Этот промпт будет удалён безвозвратно.",
   promptSettingsTitle: "Настройки промптов",
-  promptSettingsDesc: "Настройка взаимодействия во вкладке промптов",
   promptSubmitShortcutLabel: "Горячая клавиша отправки",
-  promptSubmitShortcutDesc: "Применяется и к ручной отправке, и к автоотправке промптов.",
+  promptSubmitShortcutDesc:
+    "Выберите клавишу отправки в поле ввода чата. При выборе Ctrl + Enter клавиша Enter вставляет перенос строки. Настройка также применяется к автоотправке промптов и отправке из очереди.",
   promptSubmitShortcutEnter: "Enter",
   promptSubmitShortcutCtrlEnter: "Ctrl + Enter",
   promptDoubleClickSendLabel: "Отправлять промпт двойным кликом",
@@ -469,16 +490,17 @@ export const ru = {
     "Если включено, двойной клик сразу отправляет промпт. Промпты с переменными отправляются после подтверждения.",
   promptSent: "Промпт отправлен",
   promptSendFailed: "Не удалось отправить, промпт сохранен в поле ввода",
+  promptClearFailed: "Не удалось очистить поле ввода. Очистите его вручную.",
   promptQueued: "В очередь добавлено: {count}",
   promptAddToQueue: "Добавить в очередь",
   promptSplitLinesToQueue: "Разделить строки и добавить в очередь",
   promptQueueEnableHint: "Сначала включите очередь промптов",
   promptEnqueueEmpty: "Нечего добавить в очередь",
-  promptsViewPrompts: "Промпты",
-  promptsViewChains: "Chains",
+  promptsViewPrompts: "Одиночные",
+  promptsViewChains: "Chain",
   chainSearchPlaceholder: "Поиск chains",
   chainTitleRequired: "Введите имя chain",
-  chainStepRequired: "Выберите хотя бы один шаг промпта",
+  chainStepRequired: "Добавьте хотя бы один шаг с содержимым",
   chainUpdated: "Chain обновлена",
   chainAdded: "Chain добавлена",
   chainMissingPrompt: "Промпт не найден",
@@ -486,13 +508,8 @@ export const ru = {
   chainEmptyDescription: "Создайте chain, чтобы добавить несколько промптов в очередь по порядку.",
   chainNoSteps: "Нет шагов",
   chainStepCount: "{count} шаг(ов)",
-  chainShownInPopover: "Показана в панели выделения",
-  chainHiddenInPopover: "Скрыта из панели выделения",
   chainVariablesCount: "{count} переменных",
   chainVariablesNone: "Нет дополнительных переменных",
-  chainNoPrompts: "Сначала создайте промпты",
-  chainNoPromptsDescription:
-    "Chains строятся из существующих промптов и требуют хотя бы один промпт.",
   chainDuplicated: "Chain дублирована",
   chainDeleteConfirm: "Эта chain будет удалена безвозвратно.",
   chainAdd: "Добавить Chain",
@@ -503,11 +520,10 @@ export const ru = {
   chainNamePlaceholder: "напр.: процитировать, резюмировать и продолжить",
   chainDescription: "Описание",
   chainDescriptionPlaceholder: "Кратко опишите, что делает эта chain",
-  chainIconSvg: "SVG-значок",
+  chainIconSvg: "Значок",
   chainIconSvgPlaceholder: '<svg viewBox="0 0 24 24">...</svg>',
   chainIconSvgHelp:
     "Сохраняются только безопасные SVG-узлы и атрибуты. Оставьте пустым для стандартного значка.",
-  chainIconSelected: "Значок выбран",
   chainIconNotSelected: "Значок не выбран",
   chainIconSelect: "Выбрать значок",
   chainIconSearchPlaceholder: "Поиск значков... (например: перевод, translate)",
@@ -554,6 +570,11 @@ export const ru = {
   chainIconPresetCalculate: "Расчёт",
   chainIconPresetStatistics: "Статистика",
   chainShowInPopover: "Показывать в панели выделения",
+  chainHideFromPopover: "Скрыть из панели выделения",
+  chainHiddenBadge: "Нет в панели выделения",
+  chainDuplicate: "Создать копию",
+  chainPopoverUsageHint:
+    "Выделите текст в чате и нажмите на нее в панели выделения, чтобы запустить.",
   chainQueueRequiredTitle: "Включите очередь промптов",
   chainQueueRequiredDescription:
     "Chains нужна очередь промптов, чтобы выполнять шаги по порядку. Можно сначала создать черновик и включить ее позже.",
@@ -571,15 +592,20 @@ export const ru = {
   chainQuickQuoteViewSettings: "Просмотреть настройки",
   chainQuickQuoteEnabledToast: "Цитирование выделения включено",
   chainSteps: "Шаги",
-  chainStepsHelp: "Каждый шаг выбирает существующий промпт и добавляется в очередь по порядку.",
+  chainStepsHelp:
+    "Каждый шаг использует существующий промпт или введенный текст и добавляется в очередь по порядку.",
   chainStepModePrompt: "Использовать существующий промпт",
   chainStepModeInline: "Ввести напрямую",
   chainStepInlinePlaceholder:
     "Введите текст промпта напрямую (поддерживает {{selection}} и {{quote}})",
   chainAddStep: "Добавить шаг",
   chainSelectPrompt: "Выбрать промпт",
-  chainVariablesPreview: "Предпросмотр переменных",
+  chainVariablesPreview: "Переменные",
+  chainVariablesBuiltin: "Встроенные (заполняются автоматически, нажмите, чтобы вставить)",
+  chainVariablesManual: "Заполняются вручную",
+  chainInsertVariableNoTarget: "Некуда вставлять. Сначала добавьте шаг «Ввести напрямую»",
   chainExecutionPreview: "Предпросмотр выполнения",
+  chainPreviewSampleSelection: "Выделенный в диалоге текст",
   chainStep: "Шаг",
   chainStepContentEmpty: "Нет содержимого (шаг не настроен)",
   expand: "Развернуть",
@@ -589,10 +615,12 @@ export const ru = {
   quickQuoteInserted: "Цитата вставлена",
   quickQuoteChainQueued: "Добавлено в очередь: {count}",
   quickQuoteQuote: "Цитата",
+  quickQuoteQuoteHint: "Вставить выделенный текст как цитату в поле ввода",
+  quickQuoteReplyHint:
+    "Вставить выделенный текст как цитату вместе с инструкцией для ответа в поле ввода",
   quickQuoteReply: "Ответ с цитатой",
   quickQuoteChainQueueSource: "Chain: {title} · {index}/{total}",
   quickQuoteSettingsTitle: "Цитата выделения",
-  quickQuoteSettingsDesc: "Управляет показом всплывающего меню цитаты Ophel на совместимых сайтах.",
   quickQuoteEnabledLabel: "Цитата выделения Ophel",
   quickQuoteEnabledDesc:
     "Если включено, совместимые сайты показывают меню цитаты Ophel после выделения текста. Сайты с нативным меню цитаты остаются под управлением сайта.",
@@ -609,6 +637,24 @@ export const ru = {
   panelSettingsTitle: "Настройки панели",
   settingOn: "ВКЛ",
   settingOff: "ВЫКЛ",
+  // Hidden pages
+  hiddenPathsTitle: "Скрывать Ophel на отдельных страницах",
+  hiddenPathsDesc:
+    "На страницах ниже панель и быстрые кнопки Ophel не показываются, а горячие клавиши не работают. Всё вернётся, когда вы уйдёте с этих страниц.",
+  hiddenPathsPlaceholder: "напр. /artifact/*",
+  hiddenPathsRegexPlaceholder: "напр. ^/(artifact|share)/",
+  hiddenPathsHint:
+    "Укажите часть адреса после домена; * означает любое содержимое. Можно также вставить адрес целиком.",
+  hiddenPathsRegexHint:
+    "Регулярное выражение сравнивается с частью адреса после домена, напр. /artifact/abc.",
+  hiddenPathsUseRegex: "Использовать регулярное выражение",
+  hiddenPathsRegexBadge: "Regex",
+  hiddenPathsUseCurrentPage: "Вставить текущую страницу",
+  hiddenPathsHidesCurrentPage:
+    "Это правило включает текущую страницу: после добавления Ophel сразу исчезнет с неё.",
+  hiddenPathsInvalidUrl: "Не удалось распознать этот адрес",
+  hiddenPathsInvalidRegex: "Недопустимое регулярное выражение",
+  hiddenPathsDuplicate: "Это правило уже добавлено",
   // Model Lock
   modelLockTitle: "Замок модели",
   modelLockEnabledLabel: "Включить замок",
@@ -625,7 +671,7 @@ export const ru = {
   geminiMystuffOpenInNewTab: "Открыть в новой вкладке",
   geminiMystuffLocateFailed: "Не удалось найти исходное место беседы",
 
-  userQueryWidthDesc: "Ширина пузыря сообщения (на сайт)",
+  userQueryWidthDesc: "Ширина пузыря сообщения",
   // Category management
   categoryManage: "Категории",
   categoryEmpty: "Категорий пока нет.",
@@ -653,9 +699,9 @@ export const ru = {
   themeSettings: "Настройки темы",
   currentThemeMode: "Режим",
   themeSettingsDesc: "Темы для светлого/темного режимов",
-  syncNativePageThemeLabel: "Синхронизировать нативные цвета страницы",
+  syncNativePageThemeLabel: "Синхронизировать цвета страницы сайта",
   syncNativePageThemeDesc:
-    "Светлый/тёмный режим сайта всегда следует за Ophel. Включите это, чтобы дополнительно менять некоторые цвета нативных элементов (работает только на части сайтов).",
+    "Светлый/тёмный режим сайта всегда следует за Ophel. Включите это, чтобы дополнительно менять цвета некоторых элементов интерфейса самого сайта (работает только на части сайтов).",
   themeLight: "Светлая",
   themeSystem: "Система",
   customCSS: "CSS-стили",
@@ -679,9 +725,7 @@ export const ru = {
   newStyle: "Новый стиль",
   editStyleTitle: "Правка стиля",
   lightModePreset: "Светлая тема",
-  lightModePresetDesc: "Только для светлого режима",
   darkModePreset: "Темная тема",
-  darkModePresetDesc: "Только для темного режима",
   primaryColor: "Основной",
   secondaryColor: "Второй",
   // Theme preset names
@@ -745,18 +789,18 @@ export const ru = {
   assistantMermaidDownloadFailed: "Не удалось скачать PNG",
   assistantMermaidFullscreenFailed: "Не удалось открыть во весь экран",
   watermarkRemovalLabel: "Удалять вотермарки",
-  watermarkRemovalDesc: "Чистить знаки NanoBanana автоматически",
+  watermarkRemovalDesc:
+    "Автоматически удаляет водяной знак NanoBanana с изображений, созданных ИИ. Вы также можете отключить водяные знаки медиафайлов в настройках Gemini.",
   refreshPrompts: "Обновить промпты",
   themeDark: "Темная",
   // Page width settings
   pageWidthLabel: "Ширина страницы",
   pageWidthValueLabel: "Значение",
   pageWidthDesc:
-    "Настраивает ширину страницы чата в реальном времени (отдельно для каждого сайта). Когда включен умный обход, фактическая ширина может быть ограничена безопасной областью панели.",
-  enablePageWidth: "Включить расширение",
+    "Настраивает ширину страницы чата в реальном времени. Когда включён умный обход, страница уступает место открытой панели, поэтому фактическая ширина может быть немного меньше.",
   panelAvoidanceTitle: "Умный обход",
   betaBadge: "Beta",
-  panelAvoidanceLabel: "Обходить панель Ophel",
+  settingsAdvancedToggle: "Расширенные параметры",
   panelAvoidanceDesc:
     "Автоматически подстраивает область контента текущего сайта, пока панель открыта; отключается на узких экранах.",
   widthValue: "Ширина",
@@ -767,7 +811,6 @@ export const ru = {
   unitPercent: "Проценты (%)",
 
   // User Query Width Settings
-  enableUserQueryWidth: "Ширина моих сообщений",
   enableUserQueryWidthDesc: "Расширить пузырь запроса",
   userQueryWidthValueLabel: "Ширина",
   // Tab Settings
@@ -786,6 +829,12 @@ export const ru = {
   hideStatusWhenReadLabel: "Галочка только для непрочитанных",
   hideStatusWhenReadDesc:
     "При включении ✅ показывается только когда вкладка неактивна и скрывается после просмотра",
+  featureUnavailableOnBrowser: "Эта функция недоступна в этом браузере",
+  completionReminderLabel: "Напоминание о завершении",
+  completionReminderSoundOnlyDesc:
+    "Safari не поддерживает системные уведомления. После завершения генерации можно воспроизвести звук.",
+  exportPartialSuccess:
+    "Текст экспортирован. Не удалось скачать вложения: {count}. См. манифест в архиве.",
   showNotificationLabel: "Уведомление на раб. стол",
   showNotificationDesc: "Сказать, когда ИИ закончит писать",
   notificationSoundLabel: "Звук",
@@ -803,9 +852,13 @@ export const ru = {
   notifyWhenFocusedLabel: "Звук даже в фокусе",
   notifyWhenFocusedDesc: "Пищать, даже если страница открыта",
   autoFocusLabel: "Авто-вывод окна вперед",
-  autoFocusDesc: "Выводить окно вперед в конце",
-  privacyModeLabel: "Приватный режим",
-  privacyModeDesc: "Фальшивый заголовок",
+  autoFocusDesc:
+    "Пытаться вернуться к этому окну после завершения генерации; браузер может ограничивать переключение из других приложений или фокусировку из фона",
+  autoFocusUnsupportedDesc: "Safari не поддерживает автоматический вывод окна на передний план.",
+  autoFocusFailed: "Не удалось вывести окно на передний план. Вернитесь вручную.",
+  privacyModeLabel: "Скрывать заголовок вкладки",
+  privacyModeDesc:
+    "Заменяет заголовок вкладки браузера на фальшивый заголовок ниже. Содержимое страницы не меняется.",
   privacyTitleLabel: "Фальш-имя",
   privacyTitlePlaceholder: "Напр.: Google, Работа",
   titleFormatLabel: "Формат имени",
@@ -824,7 +877,6 @@ export const ru = {
   outlineSettings: "Настройки содержания",
   bookmarkSettings: "Настройки закладок",
   bookmarkModeDisableLevel: "Невозможно настроить уровни в режиме закладок",
-  bookmarkSettingsDesc: "Настройки, связанные с закладками",
   inlineBookmarkModeLabel: "Значки закладок",
   inlineBookmarkModeDesc: "Отображение значков рядом с заголовками",
   panelBookmarkModeLabel: "Значки в панели",
@@ -843,9 +895,15 @@ export const ru = {
   outlineScrollTop: "В начало структуры",
   outlineExpandAll: "Раскрыть всё",
   outlineCollapseAll: "Свернуть всё",
+  outlineLevelTooltip: "Развернуть до H{level} · {count} элементов",
+  outlineLevelQueryTooltip: "Только вопросы пользователя · {count} элементов",
+  magicCodexTitle: "Советы и горячие клавиши",
+  magicCodexCollapse: "Свернуть советы",
+  magicCodexExpand: "Развернуть советы",
   outlineLocateCurrent: "Найти текущее место",
   outlineSearch: "Поиск в содержании...",
   outlineSearchResult: " совп.",
+  ...outlineSourceMessages["ru"],
   outlineSourceConversation: "Чат",
   outlineSourceDocument: "Документ",
   outlineSourceSwitchLabel: "Источник содержания",
@@ -855,8 +913,9 @@ export const ru = {
   syncingConversations: "Синхронизация...",
   grokSyncingConversations: "Грузим историю, подождите...",
   // Tab Order Settings
-  tabOrderSettings: "Расположение UI",
-  tabOrderDesc: "Порядок вкладок панели (перетащите для сортировки)",
+  tabOrderSettings: "Порядок вкладок",
+  tabOrderDesc:
+    "Перетащите для сортировки. Переключатели управляют вкладками; неподдерживаемые функции скрываются автоматически",
   tabOrderAtLeastOne: "Должна оставаться включенной хотя бы одна вкладка функций",
   moveUp: "Выше",
   moveDown: "Ниже",
@@ -902,7 +961,7 @@ export const ru = {
   floatingToolbarClearGhostConfirm: "Удалить {count} недействительных закладок в этой сессии?",
   floatingToolbarClearGhostEmpty: "Нет недействительных закладок для удаления.",
   showCollapsedThemeDesc: "Смена темы в сайдбаре",
-  collapsedButtonsOrderDesc: "Порядок кнопок в сайдбаре (перетащите для сортировки)",
+  collapsedButtonsOrderDesc: "Перетащите ручку, чтобы изменить порядок кнопок.",
   preventAutoScrollLabel: "Блок авто-скролла",
   preventAutoScrollDesc: "Не скроллить вниз самовольно",
   // Panel Mode
@@ -936,7 +995,6 @@ export const ru = {
   defaultEdgeDistanceDesc:
     "Расстояние по умолчанию от края окна браузера после обновления страницы",
   panelWidthLabel: "Ширина панели",
-  panelWidthDesc: "Ширина панели (px)",
   panelResizeOnHoverLabel: "Расширять при наведении",
   panelResizeOnHoverDesc:
     "Временно расширяет плавающую панель, пока указатель находится над ней, затем возвращает обычную ширину",
@@ -951,9 +1009,10 @@ export const ru = {
   toggleConversations: "Чаты",
   // Conversations
   tabConversations: "Чаты",
-  conversationsEmpty: "Чатов нет",
-  conversationsEmptyHint: "Нажмите синхронизацию сверху",
+  conversationsEmpty: "Чатов пока нет",
+  conversationsEmptyHint: "Новые чаты попадут в эту папку",
   conversationsSync: "Синхро",
+  conversationsSyncTooltip: "Импорт новых чатов с этого сайта",
   conversationsSyncing: "Процесс...",
   conversationsSynced: "Готово",
   conversationsAddFolder: "Папка",
@@ -972,15 +1031,13 @@ export const ru = {
   conversationsFolderName: "Имя",
   conversationsFolderNamePlaceholder: "Введите имя...",
   conversationsSyncEmpty: "Ничего не найдено",
-  conversationsSyncNoChange: "Без изменений",
+  conversationsSyncNoChange: "«{folder}» обновлена",
+  conversationsSyncUpdated: "Обновлено чатов: {updated}",
+  conversationsSyncRemoved: "Удалено локальных записей: {removed}",
   conversationsSyncNoSidebarItems:
     "В боковой панели не найдено разговоров. Откройте боковую панель и повторите попытку.",
-  conversationsSyncResult:
-    "Синхронизация завершена: проверено {scanned}, добавлено {added}, обновлено {updated}, удалено {deleted}",
-  conversationsUnsupportedTitle: "Диалоги {site} не поддерживаются",
-  conversationsUnsupportedDesc:
-    "Ограничения сайта не позволяют стабильно получать список диалогов.",
-  conversationsUnsupportedSync: "Синхронизация диалогов {site} не поддерживается.",
+  conversationsSyncResult: "Синхронизировано {added} чатов в «{folder}»",
+  conversationsSyncTargetChanged: "Новые чаты будут сохраняться в «{folder}»",
   conversationsLocate: "Найти текущий",
   conversationsLocateSuccess: "Найдено",
   conversationsLocateNotFound: "Нет в списке, синхро...",
@@ -990,7 +1047,8 @@ export const ru = {
   minutesAgo: "мин. назад",
   hoursAgo: "ч. назад",
   daysAgo: "дн. назад",
-  conversationsSelectFolder: "Куда",
+  conversationsSelectFolder: "Папка синхронизации",
+  conversationsSyncFolderMenuTitle: "Новые чаты в",
   conversationsSelectAllFolder: "Выбрать все в этой папке",
   conversationsMoveTo: "Переместить разговор",
   conversationsSetTag: "Установить тег",
@@ -1002,12 +1060,12 @@ export const ru = {
   // Conversation Settings
   conversationsSettingsTitle: "Настройки чатов",
   conversationsSyncUnpinLabel: "Синхро открепления",
-  conversationsSyncUnpinDesc: "Откреплять здесь, если откреплено в облаке",
+  conversationsSyncUnpinDesc: "При синхронизации откреплять здесь то, что откреплено на сайте",
   folderRainbowLabel: "Радужные папки",
   folderRainbowDesc: "Случайные цвета папок",
-  conversationsSyncDeleteLabel: "Удалять в облаке",
+  conversationsSyncDeleteLabel: "Удалять и на сайте",
   conversationsSyncDeleteDesc:
-    "При удалении локальной записи также удалять облачный диалог на соответствующем сайте",
+    "При удалении диалога в Ophel исходный диалог на сайте тоже удаляется. Это нельзя отменить.",
   conversationsSyncRenameLabel: "Имя в облаке",
   conversationsSyncRenameDesc: "Менять имя в {site} тоже",
   conversationsCustomIcon: "Свой значок",
@@ -1031,10 +1089,12 @@ export const ru = {
   exportFailed: "Ошибка",
   exportMayBeIncomplete:
     "Экспорт может быть неполным: часть содержимого не была полностью загружена. Проверьте результат.",
-  exportNoContent: "Пусто",
+  exportNoContent: "Нет содержимого для экспорта",
   copySuccess: "Копировано",
   copyFailed: "Ошибка коп.",
   exportNeedOpenFirst: "Сначала откройте чат",
+  exportOpenFailed: "Не удалось открыть чат. Откройте его вручную",
+  exportOpenBlockedGenerating: "Текущий чат ещё отвечает. Подождите",
   exportUserLabel: "Я",
   exportMetaTitle: "Инфо",
   exportMetaConvTitle: "Тема",
@@ -1048,14 +1108,14 @@ export const ru = {
   exportToClipboard: "Скопировать Markdown",
   segmentedExportMenuItem: "Экспорт сегментов...",
   exportMenuItem: "Экспорт...",
+  exportOpenAndExportMenuItem: "Открыть и экспортировать...",
   segmentedExportTitle: "Экспорт сегментами",
   segmentedExportDetected: "Найдено сегментов: {count}",
   segmentedExportSearchPlaceholder: "Поиск сегментов...",
   segmentedExportRangePlaceholder: "например 1-3, 8",
   segmentedExportApplyRange: "Применить диапазон",
-  segmentedExportSelectVisible: "Выбрать видимые",
-  segmentedExportClearVisible: "Очистить видимые",
-  segmentedExportInvertVisible: "Инвертировать видимые",
+  segmentedExportSelectAll: "Выбрать все",
+  segmentedExportInvert: "Инвертировать",
   segmentedExportNoMatches: "Нет сегментов",
   segmentedExportSelected: "Выбрано {selected} / {total}",
   segmentedExportModeZip: "ZIP (Markdown для каждого сегмента)",
@@ -1120,7 +1180,7 @@ export const ru = {
   exportDataBtn: "Экспорт всего",
   importDataBtn: "Импорт",
   exportError: "Ошибка: ",
-  importConfirm: "Уверены? Всё текущее сотрется.",
+  importConfirm: "Импорт заменит текущие данные теми, что содержатся в резервной копии.",
   importSuccess: "Успех. Перезагрузка...",
   importError: "Ошибка: ",
   invalidBackupFile: "Не тот формат",
@@ -1171,14 +1231,29 @@ export const ru = {
   webdavUploadBtn: "Залить",
   webdavDownloadBtn: "Скачать",
   webdavDownloadConfirm: "Скачивание сотрет текущие данные. Ок?",
-  webdavLastSync: "Последняя",
+  webdavAutoBackup: "Автоматическое резервное копирование",
+  webdavAutoBackupDesc:
+    "Загружать копии по расписанию без истории чтения. Хранить последние 7 автоматических копий для каждого устройства; восстановление вручную.",
+  webdavAutoBackupInterval: "Интервал копирования",
+  webdavAutoBackupHourly: "Каждый час",
+  webdavAutoBackupHours: "Каждые {hours} ч",
+  webdavAutoBackupUserscriptHint:
+    "Для пользовательского скрипта нужна хотя бы одна открытая страница с Ophel. После закрытия всех таких страниц автоматическое копирование останавливается.",
+  webdavBackupFailed:
+    "Последнее копирование или восстановление не удалось. Проверьте настройки и сеть и повторите попытку вручную.",
+  webdavBusy: "Выполняется копирование или восстановление. Повторите попытку позже.",
+  webdavCleanupFailed:
+    "Копия загружена, но удалить старые автоматические копии не удалось ({detail}).",
+  webdavPermissionDenied:
+    "Нет разрешения на доступ к серверу WebDAV. Сохраните настройки заново и разрешите доступ.",
+  webdavLastSync: "Последняя синхронизация: {time}",
   webdavConnectionSuccess: "ОК",
   webdavUploadSuccess: "Залито",
   webdavDownloadSuccess: "Скачано",
-  webdavConfigIncomplete: "Настройка не полная",
+  webdavConfigIncomplete: "Укажите адрес WebDAV, имя пользователя и пароль",
   webdavAuthFailed: "Имя/Пароль не те",
-  webdavConnectionFailed: "Сеть упала",
-  webdavUploadFailed: "Ошибка заливки",
+  webdavConnectionFailed: "Не удалось подключиться ({detail}): проверьте адрес WebDAV и сеть",
+  webdavUploadFailed: "Не удалось загрузить ({detail}): проверьте права, папку и сеть",
   webdavDownloadFailed: "Ошибка скачки",
   webdavFileNotFound: "Файл не найден",
   webdavInvalidFormat: "Файл битый",
@@ -1189,16 +1264,29 @@ export const ru = {
   importDataDesc: "Вернуть из файла",
 
   fullBackup: "Всё сразу",
-  fullBackupDesc: "Вообще всё (Рекомендуется)",
+  fullBackupDesc:
+    "Экспортирует все данные и настройки. Включает Session Key Claude — храните файл надёжно.",
   promptsBackup: "Только промпты",
   promptsBackupDesc: "Без папок и тегов",
   settingsBackup: "Только настройки",
   settingsBackupDesc: "Внешний вид и вкусы",
 
-  selectFile: "Файл",
   noFileSelected: "Нет",
-  dataPreview: "Превью",
-  pastePlaceholder: "Сюда JSON или выберите выше...",
+  pastePlaceholder: "Вставьте сюда JSON резервной копии…",
+  recommendedBadge: "Рекомендуется",
+  backupDropZoneTitle: "Перетащите сюда файл резервной копии или нажмите, чтобы выбрать",
+  backupDropZoneHint: "Поддерживаются резервные копии JSON, экспортированные из Ophel",
+  backupPasteJson: "Вставить JSON",
+  backupPastedSource: "Вставленный JSON",
+  backupSummaryContents: "Содержит",
+  backupContentSettings: "Настройки",
+  backupContentPrompts: "Промпты",
+  backupContentConversations: "Чаты и папки",
+  backupContentReadingHistory: "История чтения",
+  backupContentBookmarks: "Избранное",
+  backupContentClaudeKeys: "Ключи сессий Claude",
+  backupContentUsage: "Статистика использования",
+  backupContentSitePacks: "Пакеты сайтов",
   importBtn: "Жми",
 
   webdavConfig: "WebDAV",
@@ -1224,6 +1312,11 @@ export const ru = {
   backupManagement: "Менеджер",
   backupNow: "Сделать сейчас",
   defaultDirHint: "По умолчанию: ophel",
+  showPassword: "Показать пароль",
+  hidePassword: "Скрыть пароль",
+  webdavTesting: "Проверка…",
+  webdavUploading: "Резервное копирование…",
+  webdavNeverSynced: "Ещё не синхронизировано",
   unsavedChanges: "Не сохранено",
   restore: "Вернуть",
   localBackup: "Файл",
@@ -1284,24 +1377,25 @@ export const ru = {
 
   // ======== Shortcuts Settings Page ========
   navShortcuts: "Горячие клавиши",
-  shortcutsPageDesc: "Ускорение работы кнопками",
   shortcutsInteractionGroup: "Независимые настройки",
   shortcutsInteractionGroupDesc:
     "Настройки этой группы всегда активны и не зависят от переключателя «Включить пользовательские сочетания»",
   shortcutsGlobalSettings: "Настройки клавиш",
   enableShortcuts: "Включить пользовательские сочетания",
-  enableShortcutsDesc: "Включить или отключить все пользовательские клавиатурные сочетания",
   globalShortcutUrl: "Глобальная ссылка",
   globalShortcutUrlDesc: "Что открывать через {shortcut}",
   resetShortcuts: "Сброс в ноль",
   resetShortcutsConfirm: "Сбросить все клавиши?",
-  pressAnyKey: "Жми на любую...",
+  pressAnyKey: "Нажмите клавиши · Esc — отмена",
   shortcutConflict: 'Конфликтует с "{name}"',
   globalShortcutsTitle: "Глобальные",
   globalShortcutsDesc: "Везде в браузере. Настройка в Chrome.",
   openBrowserShortcuts: "Настройки Chrome",
   shortcutNotSet: "Не задано",
   shortcutRemove: "Удалить",
+  shortcutsGlobalSearchOpenSettings: "Открыть настройки глобального поиска",
+  shortcutsSendMessageOpenSettings: "Открыть настройки горячей клавиши отправки",
+  shortcutSendMessage: "Отправить сообщение",
 
   // Shortcut Categories
   shortcutCategoryNavigation: "Навигация",
@@ -1318,6 +1412,8 @@ export const ru = {
   shortcutTogglePanelMode: "Переключить режим панели (Прилипание/Свободное)",
   shortcutToggleTheme: "Смена темы",
   shortcutOpenSettings: "В настройки",
+  shortcutSwitchTabGroup: "Переключение вкладок панели",
+  shortcutExpandLevelGroup: "Развернуть до указанного уровня",
   shortcutSwitchTab1: "Таб 1",
   shortcutSwitchTab2: "Таб 2",
   shortcutSwitchTab3: "Таб 3",
@@ -1370,6 +1466,8 @@ export const ru = {
   outlineDisabled: "Содержание выкл",
   conversationsDisabled: "Чаты выкл",
   exportStarted: "Идет экспорт диалога, не взаимодействуйте с этой страницей...",
+  exportOverlayOpening: "Открываем чат...",
+  exportOverlayHintBackground: "Получаем чат в фоновом режиме. Подождите.",
   exportOverlayLoadingHistory: "Загружаем весь диалог...",
   exportOverlayPreparing: "Готовим экспорт...",
   exportOverlayExtracting: "Извлекаем диалог...",
@@ -1403,16 +1501,17 @@ export const ru = {
   modelSelectorNotFound: "Нет селектора",
 
   // ======== Claude Session Key Management ========
-  geminiSettingsTab: "Только Gemini",
   claudeSessionKeyTitle: "Сессии Claude",
   claudeSessionKeyDesc: "Аккаунты",
   claudeCurrentUsing: "В деле:",
   claudeNoKeySelected: "Пусто - добавьте",
-  claudePleaseAddKey: "Нужен аккаунт",
   claudeAddKey: "Добавить",
+  claudeKeyNameLabel: "Имя",
   claudeImportFromBrowser: "Из браузера",
   claudeImportJSON: "Из JSON",
   claudeExportJSON: "В JSON",
+  claudeExportWarning:
+    "Экспортированный файл содержит Session Key целиком. Это всё равно что данные для входа в аккаунт: храните файл надёжно и никому не передавайте.",
   claudeNoKeys: "Пусто",
   claudeNoKeysHint: "Натимите 'Добавить'",
   claudeKeyValid: "ОК",
@@ -1424,7 +1523,6 @@ export const ru = {
   claudeKeyDelete: "Удалить",
   claudeKeyCopied: "Ключ в буфере",
   claudeKeyCopyFailed: "Ошибка",
-  claudeKeyDoubleTapCopy: "Клик-клик для копии",
   claudeCopyKey: "Копировать",
   claudeCopied: "Готово",
   claudeAlreadyUsing: "Уже включен",
@@ -1435,7 +1533,6 @@ export const ru = {
   claudeKeyDeleted: "Удалено",
   claudeKeyTesting: "Тест...",
   claudeGenerating: "ИИ пишет, ждите",
-  claudeAddKeyNameTitle: "Имя",
   claudeAddKeyNamePlaceholder: "Напр.: Основа, Доп",
   claudeAddKeyValueTitle: "Ключ",
   claudeAddKeyValuePlaceholder: "sk-ant-sid01-...",
@@ -1467,8 +1564,6 @@ export const ru = {
   restoreSuccess: "Восстановление успешно, страница обновится...",
 
   // ======== Настройки AI Studio ========
-  aistudioSettingsTitle: "Настройки AI Studio",
-  aistudioSettingsDesc: "Настройте поведение по умолчанию при загрузке страницы AI Studio",
   aistudioDefaultModel: "Модель по умолчанию",
   aistudioDefaultModelNone: "Не указано (использовать системную)",
   aistudioDefaultModelCustom: "Пользовательский ID модели...",
@@ -1493,16 +1588,14 @@ export const ru = {
   aistudioModelsError: "Ошибка получения списка моделей",
 
   // ======== Настройки ChatGPT ========
-  chatgptSettingsTitle: "Настройки ChatGPT",
-  chatgptSettingsDesc: "Настроить поведение по умолчанию для страницы ChatGPT",
   chatgptMarkdownFixLabel: "Исправление жирного Markdown",
   chatgptMarkdownFixDesc: "Исправить нерендеренный **жирный** текст в ответах ChatGPT",
-  chatgptCodeBlockBatchMountLabel: "Пакетное монтирование блоков кода",
+  chatgptCodeBlockBatchMountLabel: "Загружать блоки кода порциями",
   chatgptCodeBlockBatchMountDesc:
-    "Монтирует редакторы кода пакетно при открытии или переключении длинных диалогов, уменьшая зависания страницы",
-  chatgptStreamingRenderOptimizeLabel: "Оптимизация рендеринга при стриминге",
+    "Загружает блоки кода порциями при открытии или переключении длинных диалогов, уменьшая зависания страницы",
+  chatgptStreamingRenderOptimizeLabel: "Меньше анимаций при генерации",
   chatgptStreamingRenderOptimizeDesc:
-    "Приостанавливает анимации и переходы в области сообщений во время генерации ответа, снижая нагрузку на отрисовку",
+    "Приостанавливает анимации и переходы в области сообщений во время генерации ответа, чтобы уменьшить подтормаживания",
   chatgptDisableBackdropBlurLabel: "Отключить размытие фона",
   chatgptDisableBackdropBlurDesc:
     "Отключает эффекты размытия фона, чтобы уменьшить просадки кадров при прокрутке длинных диалогов; немного меняет внешний вид страницы",
@@ -1534,7 +1627,6 @@ export const ru = {
     "Пакет сайта {site} включён; перезагрузите открытые страницы, чтобы применить",
   popupPackDisabledToast:
     "Пакет сайта {site} отключён; перезагрузите открытые страницы, чтобы применить",
-  popupSiteTileDisabledTooltip: "Ophel отключён на этом сайте; нажмите, чтобы всё равно открыть",
   popupQuickAccess: "Быстрый доступ",
   popupSitePackUnbound: "Сайт не добавлен",
   popupSwitchSiteEntry: "Сменить точку входа на сайт",
@@ -1546,20 +1638,12 @@ export const ru = {
   popupSettings: "Настройки",
 
   // Policy Retry
-  policyRetryLabel: "Автоповтор при блокировке политикой",
-  policyRetryDesc:
-    "Автоматически повторно отправлять сообщение, если оно заблокировано корпоративной политикой",
-  maxRetriesLabel: "Макс. попыток",
-  retryCountSuffix: "раз (тот же вопрос)",
-  policyRetryActive: "Блокировка политикой, повторная попытка ({current}/{max})",
-  policyRetryLimitReached: "Достигнут лимит попыток",
   preventAutoScrollEnabled: "Блокировка прокрутки включена",
   preventAutoScrollDisabled: "Блокировка прокрутки выключена",
 
   // Меню инструментов
   toolboxMenu: "Инструменты",
   toolboxMenuTitle: "Меню инструментов",
-  toolboxMenuDesc: "Настройка функций, отображаемых во всплывающем меню инструментов",
 
   // Global Settings Search
   globalSearchCategoryAll: "Все",
@@ -1577,6 +1661,13 @@ export const ru = {
   globalSearchSiteClaude: "Claude",
   globalSearchSiteGrok: "Grok",
   globalSearchSiteZai: "Z.ai",
+  globalSearchSiteChatglm: "ChatGLM",
+  globalSearchSiteDoubao: "Doubao",
+  globalSearchSiteKimi: "Kimi",
+  globalSearchSiteQianwen: "Qianwen",
+  globalSearchSiteQwenAi: "Qwen Studio",
+  globalSearchSiteYuanbao: "Yuanbao",
+  globalSearchSiteIma: "ima",
   globalSearchPlaceholderAll: "Искать везде",
   globalSearchPlaceholderOutline: "Искать в оглавлении",
   globalSearchPlaceholderSettings: "Искать в настройках",
@@ -1595,19 +1686,12 @@ export const ru = {
   globalSearchEmptyPrompts: "Нет результатов по промптам",
   globalSearchEmptyCurrentSession: "Нет результатов в текущей сессии",
   globalSearchCategoriesLabel: "Категории глобального поиска",
-  globalSearchPageDesc: "Настройка поведения и взаимодействия Search Everywhere",
-  globalSearchTriggerHint: "Запуск: {shortcut}",
-  globalSearchTriggerDoubleShift: "двойное нажатие Shift",
   globalSearchMatchingSettingsTitle: "Сопоставление поиска",
-  globalSearchMatchingSettingsDesc:
-    "Настройте, как Search Everywhere сопоставляет результаты поиска.",
   globalSearchShortcutSettingLabel: "Горячая клавиша глобального поиска",
   globalSearchShortcutSettingDesc:
     "Перейдите в настройки горячих клавиш, чтобы настроить или отключить горячую клавишу глобального поиска.",
   globalSearchShortcutSettingAction: "Перейти в настройки",
   globalSearchPromptSettingsTitle: "Поведение промптов",
-  globalSearchPromptSettingsDesc:
-    "Выберите действие при нажатии Enter на результате промпта в Search Everywhere",
   globalSearchPromptEnterBehaviorLabel: "Действие Enter для промптов в Search Everywhere",
   globalSearchPromptEnterBehaviorDesc:
     "Умный режим: вставляет сразу без переменных, а при необходимости открывает окно переменных; Только перейти: переключает на список промптов и находит элемент.",
@@ -1615,13 +1699,17 @@ export const ru = {
   globalSearchPromptEnterBehaviorLocate: "Только перейти",
   globalSearchEnableFuzzySearchLabel: "Включить нечеткий поиск",
   globalSearchEnableFuzzySearchDesc:
-    "При включении Search Everywhere использует нечеткое совпадение по заголовку, папке, тегу, содержимому промпта и идентификатору настройки.",
+    "При включении Search Everywhere использует нечёткое совпадение по заголовкам, папкам, тегам, содержимому промптов и настройкам.",
   globalSearchFuzzySearchToggle: "Нечетк.",
   globalSearchFuzzySearchToggleAria: "Переключить нечеткий поиск",
   globalSearchFooterTips: "Enter — перейти · ↑↓ — выбрать · Tab — категории · Esc — закрыть",
   globalSearchShortcutNudge: "В следующий раз используйте {shortcut}, чтобы открыть быстрее",
   doubleShiftToSearch: "Двойной Shift для открытия глобального поиска",
-  doubleShiftToSearchDesc: "Быстро нажмите Shift дважды, чтобы открыть глобальный поиск",
+  globalSearchEnabledLabel: "Включить глобальный поиск",
+  globalSearchEnabledDesc:
+    "При отключении все способы открытия глобального поиска недоступны, а {shortcut} возвращается встроенной функции сайта",
+  globalSearchEnabledDescNoShortcut:
+    "При отключении все способы открытия глобального поиска недоступны",
   globalSearchShortcutNudgeDismiss: "Больше не напоминать",
   globalSearchContextCurrentItem: "Элемент {current}",
   globalSearchContextShownProgress: "Показано {shown}/{total}",
@@ -1695,7 +1783,6 @@ export const ru = {
   watermarkFailed: "Ошибка удаления",
   shortcutToggleModelLock: "Переключить блокировку модели",
   exportFilenameTimestamp: "Добавлять отметку времени к имени файла",
-  exportFilenameTimestampDesc: "Добавляет отметку времени в конец имени экспортируемого файла",
   exportIncludeThoughtsLabel: "Включать рассуждения при экспорте",
   exportThoughtCollapsedLabel: "Процесс мышления",
   exportIncludeThoughtsDesc:
@@ -1710,6 +1797,7 @@ export const ru = {
   exportStyleCleanOption: "Чистый стиль (без декоративных эмодзи)",
   exportImageAlt: "Изображение",
   exportShowIndexJsonUnsupported: "Нумерация не поддерживается при экспорте в JSON",
+  exportOptionsOutlineCopyHint: "Копирование плана не использует эти параметры",
   exportMarkdownDividerLabel: "Разделитель Markdown",
   exportMarkdownDividerDesc:
     "Пользовательский разделитель между сообщениями в экспортированном Markdown (по умолчанию: ---)",
@@ -1743,6 +1831,8 @@ export const ru = {
   queueRemove: "Удалить",
   queuePlaceholderIdle: "Введите промпт, {key} для отправки...",
   queuePlaceholderBusy: "ИИ генерирует, {key} для добавления в очередь...",
+  queueSend: "Отправить",
+  queueEnqueue: "Добавить в очередь",
   queueStatusIdle: "ИИ свободен",
   queueStatusBusy: "ИИ генерирует",
   queueSettingLabel: "Очередь промптов",
@@ -1757,15 +1847,25 @@ export const ru = {
   queueBatchImportTitle: "Массово добавить в очередь",
   queueBatchImportDesc:
     "Вставьте несколько промптов, разделите их по выбранному правилу и добавьте в очередь.",
+  queueBatchImportDescLibrary:
+    "Выберите промпты из библиотеки и добавьте их в очередь выбранным способом.",
   queueBatchTextTab: "Текст",
   queueBatchLibraryTab: "Библиотека промптов",
   queueBatchLibraryModeLabel: "Режим добавления",
   queueBatchLibraryModeSingle: "Каждый промпт отдельным элементом",
+  queueBatchLibraryModeLine: "Разделять каждый промпт по строкам",
   queueBatchLibrarySearchLabel: "Библиотека промптов",
   queueBatchLibrarySearchPlaceholder: "Искать промпты",
   queueBatchLibraryEmpty: "Промпты не найдены",
   queueBatchLibraryVariablePrompt:
-    "Перед добавлением в очередь заполните переменные во вкладке промптов",
+    "Для промптов с переменными после нажатия «Добавить в очередь» будет предложено заполнить переменные.",
+  queueBatchVariableFillEmpty:
+    "«{title}» остается пустым после заполнения переменных. Заполните хотя бы одну",
+  queueBatchLibraryVariableBadge: "С переменными",
+  queueBatchLibraryLimitHint:
+    "Показаны только первые {count}. Используйте поиск, чтобы сузить список.",
+  queueBatchLibrarySelectAll: "Выбрать все",
+  queueBatchLibrarySelectedCount: "Выбрано {selected} из {total}",
   queueBatchSplitModeLabel: "Способ разделения",
   queueBatchSplitModeLine: "Разделять по строкам",
   queueBatchSplitModeDelimiter: "Свой разделитель",
@@ -1777,34 +1877,30 @@ export const ru = {
     "Вставьте сюда несколько промптов. После разделения каждый фрагмент попадет в очередь.",
   queueBatchPreviewTitle: "Предпросмотр",
   queueBatchPreviewCount: "Будет добавлено: {count}",
-  queueBatchPreviewEmpty: "Нет данных для добавления",
+  queueBatchPreviewEmptyLibrary: "Выберите промпты, чтобы увидеть здесь предпросмотр",
+  queueBatchPreviewEmptyText: "Вставьте содержимое, чтобы увидеть здесь предпросмотр",
   queueBatchPreviewMore: "Еще {count} не показано",
   queueBatchImportAction: "Добавить в очередь",
   queueBatchImportSuccess: "В очередь добавлено: {count}",
   queueBatchImportEmpty: "Нет промптов для добавления",
   zenModeTitle: "Дзен-режим",
-  zenModeLabel: "Включить дзен-режим",
-  zenModeDesc:
-    "Скрыть боковую панель и элементы навигации для концентрации на текущем разговоре (настраивается индивидуально для каждого сайта)",
+  zenModeDesc: "Скрыть боковую панель и элементы навигации для концентрации на текущем разговоре",
   zenModeExitButton: "Выйти из дзен-режима",
   zenModeExitButtonVisibleLabel: "Показывать кнопку выхода",
   zenModeExitButtonVisibleDesc:
     "Если отключено, кнопка выхода из дзен-режима на странице скрывается; выйти из дзен-режима по-прежнему можно через быструю кнопку или сочетание клавиш.",
   cleanModeTitle: "Режим очистки",
-  cleanModeLabel: "Включить режим очистки",
   cleanModeDesc:
-    "Скрыть отказ от ответственности, рекламу, кнопки загрузки и другие лишние элементы для более чистого интерфейса (настраивается индивидуально для каждого сайта)",
+    "Скрыть отказ от ответственности, рекламу, кнопки загрузки и другие лишние элементы для более чистого интерфейса",
   autoHideInputTitle: "Автоскрытие поля ввода",
-  autoHideInputLabel: "Автоматически сворачивать поле ввода при бездействии",
   autoHideInputDesc:
-    "Сворачивает и скрывает поле ввода, когда курсор убран и нет черновика; раскрывается при наведении или фокусе (настраивается для каждого сайта)",
+    "Сворачивает и скрывает поле ввода, когда курсор убран и нет черновика; раскрывается при наведении или фокусе",
   extensionUpdateNoticeKicker: "Расширение обновлено",
   extensionUpdateNotice:
     "Ophel Atlas обновлён. Перезагрузите эту страницу, чтобы продолжить пользоваться последней версией.",
   extensionUpdateNoticeWithVersion:
     "Ophel Atlas обновлён до версии v{version}. Перезагрузите эту страницу, чтобы продолжить пользоваться последней версией.",
   extensionUpdateNoticeAction: "Перезагрузить страницу",
-  releaseNotesKicker: "Что нового",
   releaseNotesTitle: "Ophel Atlas v{version}",
   releaseNotesPublishedOn: "Выпущено {date}",
   releaseNotesOpen: "Что нового",
@@ -1823,9 +1919,9 @@ export const ru = {
   "featureTip-panel-mode-toggle-desc":
     "Быстро переключаться между плавающим и прикреплённым режимом",
   "featureTip-panel-mode-toggle-path":
-    "Нажмите {shortcut} или дважды щёлкните по заголовку панели, чтобы быстро переключить режим отображения",
+    "Нажмите {shortcut} или дважды щёлкните по заголовку панели, чтобы переключаться между плавающим режимом и режимом авто-прилипания",
   "featureTip-panel-mode-toggle-path-dblclick":
-    "Дважды щёлкните по заголовку панели, чтобы быстро переключить режим отображения",
+    "Дважды щёлкните по заголовку панели, чтобы переключаться между плавающим режимом и режимом авто-прилипания",
   "featureTip-shortcuts-title": "Обзор горячих клавиш",
   "featureTip-shortcuts-desc": "Просматривайте и настраивайте все горячие клавиши",
   "featureTip-shortcuts-path": "{shortcut} — открыть обзор горячих клавиш",
@@ -1862,10 +1958,11 @@ export const ru = {
   // Обновления конфигурации адаптеров
   remoteConfigSettingsTitle: "Обновления конфигурации адаптеров",
   remoteConfigAutoUpdateLabel: "Автоматически обновлять конфигурации адаптеров",
-  remoteConfigAutoUpdateDesc: "Проверяет не чаще одного раза в 24 часа.",
+  remoteConfigAutoUpdateDesc:
+    "Скачивает актуальные правила для встроенных сайтов и исправляет поломки после изменений на сайте. Проверяет не чаще одного раза в 24 часа.",
   remoteConfigRegistrySourceLabel: "Источник Registry для разработки",
   remoteConfigRegistrySourceDesc:
-    "Доступно только в dev-сборках. Укажите полный URL index.json; оставьте поле пустым, чтобы использовать источники по умолчанию.",
+    "Укажите полный URL index.json; оставьте поле пустым, чтобы использовать источники по умолчанию.",
   remoteConfigRegistrySourcePlaceholder: "https://staging.example.com/index.json",
   remoteConfigRegistrySourceApplyButton: "Применить",
   remoteConfigRegistrySourceApplied:
@@ -1884,7 +1981,8 @@ export const ru = {
   remoteConfigResetBuiltinButton: "Вернуть встроенную",
   remoteConfigResettingButton: "Возврат…",
   remoteConfigPrivacyDesc:
-    "Проверки отправляют только GET-запросы к статическим CDN, без переписки и данных аккаунта.",
+    "Проверки лишь скачивают файлы конфигурации. Переписка и данные аккаунта не отправляются.",
+  sitePacksAdvancedTitle: "Для разработчиков",
   remoteConfigCheckUpdated:
     "Новые конфигурации загружены. Обновите соответствующие страницы AI, чтобы применить их.",
   remoteConfigCheckUpToDate: "Конфигурации адаптеров актуальны.",
@@ -1906,7 +2004,7 @@ export const ru = {
     "Проверка локального registry не удалась ({url}): {error}. Убедитесь, что запущен pnpm registry:serve.",
   remoteConfigLocalRegistryUseButton: "Использовать локальный registry",
   remoteConfigLocalRegistryHint:
-    "Сначала запустите pnpm registry:serve, затем нажмите «{button}». Локальный ключ подписи доверяется только dev-сборкам.",
+    "Сначала запустите pnpm registry:serve, затем нажмите «{button}». Loopback-источники (127.0.0.1 / localhost) доверяют локальному ключу подписи во всех сборках.",
   remoteConfigLocalRegistrySourceApplied:
     "Переключено на локальный registry и запущена проверка обновлений.",
   remoteConfigLocalRegistryPermissionDenied:

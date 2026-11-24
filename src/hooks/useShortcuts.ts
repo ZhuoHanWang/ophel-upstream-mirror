@@ -7,6 +7,8 @@
 import { useCallback, useEffect, useMemo, useRef } from "react"
 
 import type { SiteAdapter } from "~adapters/base"
+import type { SitePackCapability } from "~adapters/feature-capabilities"
+import { TAB_IDS, getVisiblePanelTabIds, isBuiltinSiteId } from "~constants"
 import { SHORTCUT_ACTIONS, isMacOS, type ShortcutActionId } from "~constants/shortcuts"
 import type { ConversationManager } from "~core/conversation-manager"
 import type { OutlineManager } from "~core/outline-manager"
@@ -21,8 +23,9 @@ import {
   smartScrollToBottom,
   smartScrollToTop,
 } from "~utils/scroll-helper"
-import { getSiteZenMode, type Settings } from "~utils/storage"
+import { DEFAULT_SETTINGS, getSiteZenMode, type Settings } from "~utils/storage"
 import { showToast } from "~utils/toast"
+import { useOutlineNavigation } from "~hooks/useOutlineNavigation"
 
 /**
  * 辅助函数：导航到上/下一个对话
@@ -67,6 +70,7 @@ function navigateConversation(
 }
 
 interface UseShortcutsOptions {
+  disabled?: boolean
   settings: Settings | undefined
   adapter: SiteAdapter | null
   outlineManager: OutlineManager | null
@@ -84,6 +88,7 @@ interface UseShortcutsOptions {
 }
 
 export function useShortcuts({
+  disabled = false,
   settings,
   adapter,
   outlineManager,
@@ -101,8 +106,31 @@ export function useShortcuts({
 }: UseShortcutsOptions) {
   const shortcutManager = useMemo(() => getShortcutManager(), [])
 
+  // 全局搜索关闭时不注册快捷键 handler，避免拦截按键，
+  // 让 Cmd+K / Ctrl+K 等组合键回落到网站原生功能
+  const isGlobalSearchEnabled = settings?.globalSearch?.enabled ?? true
+  const featureCapabilities = useMemo(
+    () => adapter?.getFeatureCapabilities() ?? new Set<SitePackCapability>(),
+    [adapter],
+  )
+  const visiblePanelTabIds = useMemo(
+    () =>
+      getVisiblePanelTabIds(
+        settings?.features?.order ?? DEFAULT_SETTINGS.features.order,
+        settings?.features,
+        featureCapabilities,
+        adapter?.getFeatureCapabilityPolicy() === "strict",
+      ),
+    [adapter, featureCapabilities, settings?.features],
+  )
+  const { isSourceNavigation, navigate: navigateSource } = useOutlineNavigation(outlineManager)
+
   // 去顶部
   const scrollToTop = useCallback(async () => {
+    if (isSourceNavigation) {
+      await navigateSource("top")
+      return
+    }
     if (!adapter) return
 
     await withAnchorOp(async (signal) => {
@@ -128,10 +156,14 @@ export function useShortcuts({
 
       showToast(t("scrolledToTop"))
     })
-  }, [adapter])
+  }, [adapter, isSourceNavigation, navigateSource])
 
   // 去底部
   const scrollToBottom = useCallback(async () => {
+    if (isSourceNavigation) {
+      await navigateSource("bottom")
+      return
+    }
     if (!adapter) return
 
     await withAnchorOp(async (signal) => {
@@ -150,10 +182,14 @@ export function useShortcuts({
 
       showToast(t("scrolledToBottom"))
     })
-  }, [adapter])
+  }, [adapter, isSourceNavigation, navigateSource])
 
   // 返回锚点
   const goToAnchor = useCallback(async () => {
+    if (isSourceNavigation) {
+      await navigateSource("anchor")
+      return
+    }
     if (!adapter) return
 
     await withAnchorOp(async () => {
@@ -173,7 +209,7 @@ export function useShortcuts({
       // 交换位置（双向跳转）
       anchorStore.set(currentPos)
     })
-  }, [adapter])
+  }, [adapter, isSourceNavigation, navigateSource])
 
   // 刷新大纲
   const refreshOutline = useCallback(() => {
@@ -349,6 +385,9 @@ export function useShortcuts({
   // 切换 Tab 辅助函数
   const switchTab = useCallback(
     (index: 0 | 1 | 2) => {
+      const tabId = visiblePanelTabIds[index]
+      if (!tabId) return
+
       // 1. 如果面板未打开，打开面板
       if (!isPanelVisible) {
         onPanelToggle()
@@ -356,14 +395,14 @@ export function useShortcuts({
         onShowSnappedPanel()
       }
 
-      // 2. 发送切换事件，由 MainPanel 处理具体的 Tab ID
+      // 2. 按当前可见顺序解析后，用稳定 Tab ID 通知 MainPanel
       window.dispatchEvent(
         new CustomEvent("ophel:switchTab", {
-          detail: { index },
+          detail: { tabId },
         }),
       )
     },
-    [isPanelVisible, onPanelToggle, isSnapped, onShowSnappedPanel],
+    [visiblePanelTabIds, isPanelVisible, onPanelToggle, isSnapped, onShowSnappedPanel],
   )
 
   const switchTab1 = useCallback(() => switchTab(0), [switchTab])
@@ -472,9 +511,9 @@ export function useShortcuts({
 
   // 导出对话
   const exportConversation = useCallback(async () => {
-    if (!conversationManager || !adapter) return
+    if (!conversationManager) return
 
-    const sessionId = adapter.getSessionId()
+    const sessionId = conversationManager.getCurrentExportSessionId()
     if (!sessionId) {
       showToast(t("exportNeedOpenFirst"))
       return
@@ -492,7 +531,7 @@ export function useShortcuts({
       console.error("Export failed:", error)
       showToast(t("exportFailed"))
     }
-  }, [conversationManager, adapter])
+  }, [conversationManager])
 
   // 复制最新回复
   const copyLatestReply = useCallback(async () => {
@@ -538,12 +577,12 @@ export function useShortcuts({
   const toggleZenMode = useCallback(() => {
     if (!adapter) return
 
-    const siteInstanceKey = adapter.getSiteInstanceKey()
+    const siteSettingsKey = adapter.getSiteSettingsKey()
     const liveSettings = useSettingsStore.getState().settings
-    const currentZenMode = getSiteZenMode(liveSettings, siteInstanceKey)
+    const currentZenMode = getSiteZenMode(liveSettings, siteSettingsKey)
     const nextEnabled = !currentZenMode.enabled
 
-    useSettingsStore.getState().updateDeepSetting("layout", "zenMode", siteInstanceKey, {
+    useSettingsStore.getState().updateDeepSetting("layout", "zenMode", siteSettingsKey, {
       ...currentZenMode,
       enabled: nextEnabled,
     })
@@ -677,10 +716,9 @@ export function useShortcuts({
     window.dispatchEvent(new CustomEvent("ophel:togglePromptQueue"))
   }, [])
 
-  // 导航到设置页面的通用函数
-  // 导航到设置页面的通用函数
+  // 导航到设置页面的通用函数；settingId 用于页内滚动定位到具体设置项
   const navigateToSettings = useCallback(
-    (page: string, subTab?: string) => {
+    (page: string, subTab?: string, settingId?: string) => {
       // 1. 打开设置面板
       openSettings()
 
@@ -688,7 +726,7 @@ export function useShortcuts({
       setTimeout(() => {
         window.dispatchEvent(
           new CustomEvent("ophel:navigateSettingsPage", {
-            detail: { page, subTab },
+            detail: { page, subTab, settingId },
           }),
         )
       }, 100)
@@ -708,10 +746,17 @@ export function useShortcuts({
     () => navigateToSettings("appearance"),
     [navigateToSettings],
   )
-  const openModelLockSettings = useCallback(
-    () => navigateToSettings("siteSettings", "modelLock"),
-    [navigateToSettings],
-  )
+  const openModelLockSettings = useCallback(() => {
+    // 当前站点支持模型锁定时定位到对应卡片，否则只打开站点设置页
+    const siteId = adapter?.getSiteId()
+    const modelLockSettingId =
+      siteId && adapter?.getFeatureCapabilities().has("model-lock")
+        ? isBuiltinSiteId(siteId)
+          ? `model-lock-${siteId}`
+          : "model-lock-community-site-pack"
+        : undefined
+    navigateToSettings("siteSettings", undefined, modelLockSettingId)
+  }, [navigateToSettings, adapter])
 
   // 一键切换 Claude Key
   const switchClaudeKey = useCallback(async () => {
@@ -780,6 +825,9 @@ export function useShortcuts({
 
   // 注册处理器
   useEffect(() => {
+    if (disabled) return
+
+    const conversationsTabVisible = visiblePanelTabIds.includes(TAB_IDS.CONVERSATIONS)
     const handlers: Partial<Record<ShortcutActionId, () => void>> = {
       [SHORTCUT_ACTIONS.SCROLL_TOP]: scrollToTop,
       [SHORTCUT_ACTIONS.SCROLL_BOTTOM]: scrollToBottom,
@@ -807,8 +855,12 @@ export function useShortcuts({
       [SHORTCUT_ACTIONS.LOCATE_OUTLINE]: locateOutline,
       [SHORTCUT_ACTIONS.SEARCH_OUTLINE]: searchOutline,
       [SHORTCUT_ACTIONS.NEW_CONVERSATION]: newConversation,
-      [SHORTCUT_ACTIONS.REFRESH_CONVERSATIONS]: refreshConversations,
-      [SHORTCUT_ACTIONS.LOCATE_CONVERSATION]: locateConversation,
+      [SHORTCUT_ACTIONS.REFRESH_CONVERSATIONS]: conversationsTabVisible
+        ? refreshConversations
+        : undefined,
+      [SHORTCUT_ACTIONS.LOCATE_CONVERSATION]: conversationsTabVisible
+        ? locateConversation
+        : undefined,
       [SHORTCUT_ACTIONS.PREV_CONVERSATION]: prevConversation,
       [SHORTCUT_ACTIONS.NEXT_CONVERSATION]: nextConversation,
       [SHORTCUT_ACTIONS.EXPORT_CONVERSATION]: exportConversation,
@@ -817,7 +869,7 @@ export function useShortcuts({
       [SHORTCUT_ACTIONS.TOGGLE_SCROLL_LOCK]: toggleScrollLock,
       [SHORTCUT_ACTIONS.TOGGLE_ZEN_MODE]: toggleZenMode,
       [SHORTCUT_ACTIONS.FOCUS_INPUT]: focusInput,
-      [SHORTCUT_ACTIONS.OPEN_GLOBAL_SEARCH]: openGlobalSearch,
+      [SHORTCUT_ACTIONS.OPEN_GLOBAL_SEARCH]: isGlobalSearchEnabled ? openGlobalSearch : undefined,
       [SHORTCUT_ACTIONS.STOP_GENERATION]: stopGeneration,
       [SHORTCUT_ACTIONS.SHOW_SHORTCUTS]: showShortcuts,
       [SHORTCUT_ACTIONS.SHOW_MODEL_SELECTOR]: showModelSelector,
@@ -831,6 +883,29 @@ export function useShortcuts({
       [SHORTCUT_ACTIONS.TOGGLE_PROMPT_QUEUE]: togglePromptQueue,
     }
 
+    if (adapter?.enforcesCapabilityShortcuts()) {
+      const requirements: Partial<Record<ShortcutActionId, SitePackCapability>> = {
+        [SHORTCUT_ACTIONS.NEW_CONVERSATION]: "new-chat",
+        [SHORTCUT_ACTIONS.REFRESH_CONVERSATIONS]: "conversation-list",
+        [SHORTCUT_ACTIONS.LOCATE_CONVERSATION]: "conversation-list",
+        [SHORTCUT_ACTIONS.PREV_CONVERSATION]: "conversation-list",
+        [SHORTCUT_ACTIONS.NEXT_CONVERSATION]: "conversation-list",
+        [SHORTCUT_ACTIONS.EXPORT_CONVERSATION]: "export-basic",
+        [SHORTCUT_ACTIONS.COPY_LATEST_REPLY]: "export-basic",
+        [SHORTCUT_ACTIONS.COPY_LAST_CODE_BLOCK]: "export-basic",
+        [SHORTCUT_ACTIONS.TOGGLE_ZEN_MODE]: "zen",
+        [SHORTCUT_ACTIONS.STOP_GENERATION]: "stop-generation",
+        [SHORTCUT_ACTIONS.SHOW_MODEL_SELECTOR]: "model-lock",
+        [SHORTCUT_ACTIONS.OPEN_MODEL_LOCK_SETTINGS]: "model-lock",
+      }
+      for (const [action, capability] of Object.entries(requirements)) {
+        if (!adapter.hasFeatureCapability(capability)) delete handlers[action as ShortcutActionId]
+      }
+      if (!adapter.supportsPromptSubmit()) delete handlers[SHORTCUT_ACTIONS.TOGGLE_PROMPT_QUEUE]
+      if (adapter.getEnhancementMode() === "minimal")
+        delete handlers[SHORTCUT_ACTIONS.TOGGLE_SCROLL_LOCK]
+    }
+
     shortcutManager.registerAll(handlers)
     shortcutManager.startListening()
 
@@ -839,7 +914,9 @@ export function useShortcuts({
       shortcutManager.clearAll()
     }
   }, [
+    disabled,
     shortcutManager,
+    adapter,
     scrollToTop,
     scrollToBottom,
     goToAnchor,
@@ -872,6 +949,7 @@ export function useShortcuts({
     toggleZenMode,
     focusInput,
     openGlobalSearch,
+    isGlobalSearchEnabled,
     stopGeneration,
     showShortcuts,
     openClaudeSettings,
@@ -881,6 +959,7 @@ export function useShortcuts({
     openThemeSettings,
     openModelLockSettings,
     togglePromptQueue,
+    visiblePanelTabIds,
   ])
 
   return shortcutManager

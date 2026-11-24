@@ -14,12 +14,13 @@ import { CopyManager } from "~core/copy-manager"
 import { LayoutManager } from "~core/layout-manager"
 import { MarkdownFixer } from "~core/markdown-fixer"
 import { ModelLocker } from "~core/model-locker"
-import { PolicyRetryManager } from "~core/policy-retry-manager"
+import { startPageUrlChangeBroadcaster } from "~core/page-url-change-broadcaster"
 import { ReadingHistoryManager } from "~core/reading-history"
 import { ScrollLockManager } from "~core/scroll-lock-manager"
 import { TabManager } from "~core/tab-manager"
 import { ThemeManager, ensureGlobalThemeManager } from "~core/theme-manager"
 import { UsageCounterManager } from "~core/usage-counter-manager"
+import { platform } from "~platform"
 import { UserQueryMarkdownRenderer } from "~core/user-query-markdown"
 import { WatermarkRemover } from "~core/watermark-remover"
 import { getSettingsState, subscribeSettings } from "~stores/settings-store"
@@ -47,7 +48,6 @@ export interface ModulesContext {
   adapter: SiteAdapter
   settings: Settings
   siteId: string
-  siteInstanceKey: string
   /**
    * 可选中止信号：异步初始化期间适配器若已切换 / 离开，返回 true。
    * 返回 true 时 initCoreModules 不再继续创建新模块（已建模块由 teardown 回收）。
@@ -71,7 +71,6 @@ export interface ModuleInstances {
   modelLocker: ModelLocker | null
   scrollLockManager: ScrollLockManager | null
   userQueryMarkdownRenderer: UserQueryMarkdownRenderer | null
-  policyRetryManager: PolicyRetryManager | null
   usageCounterManager: UsageCounterManager | null
 }
 
@@ -89,7 +88,6 @@ let modules: ModuleInstances = {
   modelLocker: null,
   scrollLockManager: null,
   userQueryMarkdownRenderer: null,
-  policyRetryManager: null,
   usageCounterManager: null,
 }
 
@@ -158,8 +156,8 @@ export async function initAssistantMermaidRenderer(ctx: ModulesContext): Promise
  * 初始化主题管理器
  */
 export function initThemeManager(ctx: ModulesContext): ThemeManager {
-  const { adapter, settings, siteInstanceKey } = ctx
-  const siteTheme = getSiteTheme(settings, siteInstanceKey)
+  const { adapter, settings } = ctx
+  const siteTheme = getSiteTheme(settings, adapter.getSiteSettingsKey())
 
   const themeManager = ensureGlobalThemeManager({
     mode: siteTheme.mode,
@@ -180,8 +178,8 @@ export function initThemeManager(ctx: ModulesContext): ThemeManager {
  * (恢复备份后，面板主题会正确应用，但宿主页本身的主题可能不一致)
  */
 export async function syncHostThemeWithSettings(ctx: ModulesContext): Promise<void> {
-  const { adapter, settings, siteInstanceKey } = ctx
-  const siteTheme = getSiteTheme(settings, siteInstanceKey)
+  const { adapter, settings } = ctx
+  const siteTheme = getSiteTheme(settings, adapter.getSiteSettingsKey())
   if (siteTheme.mode === "system" && modules.themeManager) {
     await modules.themeManager.setMode("system")
     return
@@ -265,20 +263,21 @@ export function initMarkdownFixer(ctx: ModulesContext): void {
  * 初始化布局管理器
  */
 export function initLayoutManager(ctx: ModulesContext): void {
-  const { adapter, settings, siteInstanceKey } = ctx
-  const sitePageWidth = getSitePageWidth(settings, siteInstanceKey)
-  const siteUserQueryWidth = getSiteUserQueryWidth(settings, siteInstanceKey)
-  const siteZenMode = getSiteZenMode(settings, siteInstanceKey)
+  const { adapter, settings } = ctx
+  const siteSettingsKey = adapter.getSiteSettingsKey()
+  const sitePageWidth = getSitePageWidth(settings, siteSettingsKey)
+  const siteUserQueryWidth = getSiteUserQueryWidth(settings, siteSettingsKey)
+  const siteZenMode = getSiteZenMode(settings, siteSettingsKey)
   const zenModeEnabled = siteZenMode.enabled
-  const siteCleanMode = getSiteCleanMode(settings, siteInstanceKey)
+  const siteCleanMode = getSiteCleanMode(settings, siteSettingsKey)
   const hasCleanConfig = !!adapter.getCleanModeConfig()
   const cleanModeEnabled = hasCleanConfig && siteCleanMode.enabled
   const hasPanelAvoidanceConfig = !!adapter.getPanelAvoidanceConfig()
   const panelAvoidanceEnabled =
-    hasPanelAvoidanceConfig && getSitePanelAvoidance(settings, siteInstanceKey).enabled
+    hasPanelAvoidanceConfig && getSitePanelAvoidance(settings, siteSettingsKey).enabled
   const hasAutoHideInputConfig = !!adapter.getAutoHideInputConfig()
   const autoHideInputEnabled =
-    hasAutoHideInputConfig && getSiteAutoHideInput(settings, siteInstanceKey).enabled
+    hasAutoHideInputConfig && getSiteAutoHideInput(settings, siteSettingsKey).enabled
 
   if (
     sitePageWidth?.enabled ||
@@ -344,13 +343,21 @@ export function initUsageCounterManager(ctx: ModulesContext): void {
 export function initWatermarkRemover(ctx: ModulesContext): void {
   const { settings, siteId } = ctx
 
-  if (
-    (siteId === SITE_IDS.GEMINI || siteId === SITE_IDS.GEMINI_ENTERPRISE) &&
-    settings.content?.watermarkRemoval
-  ) {
-    modules.watermarkRemover = new WatermarkRemover()
-    modules.watermarkRemover.start()
+  syncWatermarkRemover(settings, siteId)
+}
+
+function syncWatermarkRemover(settings: Settings, siteId: string): void {
+  if (siteId !== SITE_IDS.GEMINI && siteId !== SITE_IDS.GEMINI_ENTERPRISE) return
+
+  if (!platform.hasCapability("watermarkRemoval") || !settings.content?.watermarkRemoval) {
+    modules.watermarkRemover?.stop()
+    return
   }
+
+  if (!modules.watermarkRemover) {
+    modules.watermarkRemover = new WatermarkRemover()
+  }
+  modules.watermarkRemover.start()
 }
 
 /**
@@ -437,8 +444,8 @@ export async function initReadingHistoryManager(ctx: ModulesContext): Promise<vo
  * 初始化模型锁定器
  */
 export function initModelLocker(ctx: ModulesContext): void {
-  const { adapter, settings, siteInstanceKey } = ctx
-  const siteModelConfig = getSiteModelLock(settings, siteInstanceKey)
+  const { adapter, settings } = ctx
+  const siteModelConfig = getSiteModelLock(settings, adapter.getSiteSettingsKey())
 
   modules.modelLocker = new ModelLocker(adapter, siteModelConfig)
   if (siteModelConfig.enabled && siteModelConfig.keyword) {
@@ -488,6 +495,11 @@ export async function initCoreModules(ctx: ModulesContext): Promise<ModuleInstan
   }, 1000)
 
   // 2. Markdown 修复
+  if (ctx.adapter.getEnhancementMode() === "minimal") {
+    initLayoutManager(ctx)
+    return modules
+  }
+
   initMarkdownFixer(ctx)
 
   // 3. 页面宽度管理
@@ -522,33 +534,18 @@ export async function initCoreModules(ctx: ModulesContext): Promise<ModuleInstan
   await initAssistantMermaidRenderer(ctx)
   if (isAborted()) return modules
 
-  // 13. Policy Retry Manager
-  initPolicyRetryManager(ctx)
-
-  // 14. ChatGPT 长对话渲染性能优化
+  // 13. ChatGPT 长对话渲染性能优化
   initChatGptPerfManager(ctx)
 
   return modules
 }
 
 /**
- * 初始化 Policy Retry Manager
- */
-export function initPolicyRetryManager(ctx: ModulesContext): void {
-  const { adapter, settings, siteId } = ctx
-  if (siteId === SITE_IDS.GEMINI_ENTERPRISE) {
-    modules.policyRetryManager = new PolicyRetryManager(
-      adapter,
-      settings.geminiEnterprise?.policyRetry || { enabled: false, maxRetries: 3 },
-    )
-  }
-}
-
-/**
  * 订阅设置变化，动态更新模块
  */
 export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
-  const { adapter, siteId, siteInstanceKey } = ctx
+  const { adapter, siteId } = ctx
+  const siteSettingsKey = adapter.getSiteSettingsKey()
   let lastLanguage = getSettingsState().language
 
   return subscribeSettings((newSettings: Settings) => {
@@ -560,7 +557,7 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
     }
 
     // 1. Theme Manager - 只更新主题预置
-    const newSiteTheme = getSiteTheme(newSettings, siteInstanceKey)
+    const newSiteTheme = getSiteTheme(newSettings, siteSettingsKey)
     if (newSiteTheme && modules.themeManager) {
       modules.themeManager.setNativeThemeOverrideEnabled(
         newSettings.theme?.syncNativePageTheme ?? true,
@@ -572,7 +569,7 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
     }
 
     // 2. Model Locker update
-    const newModelConfig = getSiteModelLock(newSettings, siteInstanceKey)
+    const newModelConfig = getSiteModelLock(newSettings, siteSettingsKey)
     if (newModelConfig && modules.modelLocker) {
       modules.modelLocker.updateConfig(newModelConfig)
     }
@@ -596,19 +593,19 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
     }
 
     // 5. Layout Manager update
-    const newSitePageWidth = getSitePageWidth(newSettings, siteInstanceKey)
-    const newUserQueryWidth = getSiteUserQueryWidth(newSettings, siteInstanceKey)
-    const newSiteZenMode = getSiteZenMode(newSettings, siteInstanceKey)
+    const newSitePageWidth = getSitePageWidth(newSettings, siteSettingsKey)
+    const newUserQueryWidth = getSiteUserQueryWidth(newSettings, siteSettingsKey)
+    const newSiteZenMode = getSiteZenMode(newSettings, siteSettingsKey)
     const newZenModeEnabled = newSiteZenMode.enabled
-    const newSiteCleanMode = getSiteCleanMode(newSettings, siteInstanceKey)
+    const newSiteCleanMode = getSiteCleanMode(newSettings, siteSettingsKey)
     const hasCleanConfig = !!adapter.getCleanModeConfig()
     const newCleanModeEnabled = hasCleanConfig && newSiteCleanMode.enabled
     const hasPanelAvoidanceConfig = !!adapter.getPanelAvoidanceConfig()
     const panelAvoidanceEnabled =
-      hasPanelAvoidanceConfig && getSitePanelAvoidance(newSettings, siteInstanceKey).enabled
+      hasPanelAvoidanceConfig && getSitePanelAvoidance(newSettings, siteSettingsKey).enabled
     const hasAutoHideInputConfig = !!adapter.getAutoHideInputConfig()
     const newAutoHideInputEnabled =
-      hasAutoHideInputConfig && getSiteAutoHideInput(newSettings, siteInstanceKey).enabled
+      hasAutoHideInputConfig && getSiteAutoHideInput(newSettings, siteSettingsKey).enabled
 
     if (modules.layoutManager) {
       modules.layoutManager.updateConfig(newSitePageWidth)
@@ -639,16 +636,9 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
     }
 
     // 6. Watermark Remover update
-    if (newSettings && (siteId === SITE_IDS.GEMINI || siteId === SITE_IDS.GEMINI_ENTERPRISE)) {
-      if (newSettings.content?.watermarkRemoval) {
-        if (!modules.watermarkRemover) {
-          modules.watermarkRemover = new WatermarkRemover()
-        }
-        modules.watermarkRemover.start()
-      } else {
-        modules.watermarkRemover?.stop()
-      }
-    }
+    if (adapter.getEnhancementMode() === "minimal") return
+
+    if (newSettings) syncWatermarkRemover(newSettings, siteId)
 
     // 7. Tab Manager update
     if (newSettings?.tab) {
@@ -717,23 +707,11 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
       adapter,
       settings: newSettings,
       siteId,
-      siteInstanceKey,
     }).catch((error) => {
       console.error("[Ophel] Assistant Mermaid renderer update failed:", error)
     })
 
-    // 13. Policy Retry Manager update
-    if (
-      newSettings?.geminiEnterprise &&
-      siteId === SITE_IDS.GEMINI_ENTERPRISE &&
-      modules.policyRetryManager
-    ) {
-      modules.policyRetryManager.updateSettings(
-        newSettings.geminiEnterprise?.policyRetry || { enabled: false, maxRetries: 3 },
-      )
-    }
-
-    // 14. ChatGPT 长对话渲染性能优化 update
+    // 13. ChatGPT 长对话渲染性能优化 update
     if (siteId === SITE_IDS.CHATGPT && newSettings?.chatgpt) {
       if (modules.chatgptPerfManager) {
         modules.chatgptPerfManager.update(newSettings.chatgpt)
@@ -743,92 +721,6 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
       }
     }
   })
-}
-
-let globalUrlChangeBroadcasterStarted = false
-let broadcasterRefCount = 0
-let broadcasterCleanup: (() => void) | null = null
-
-/**
- * 启动页面级 URL 变化单例广播器（支持 SPA 导航，分发 EVENT_PAGE_URL_CHANGE 事件）
- */
-export function startPageUrlChangeBroadcaster(): () => void {
-  broadcasterRefCount++
-  if (globalUrlChangeBroadcasterStarted && broadcasterCleanup) {
-    return () => {
-      broadcasterRefCount--
-      if (broadcasterRefCount <= 0) {
-        broadcasterCleanup?.()
-        broadcasterCleanup = null
-        globalUrlChangeBroadcasterStarted = false
-        broadcasterRefCount = 0
-      }
-    }
-  }
-
-  globalUrlChangeBroadcasterStarted = true
-  let lastHref = window.location.href
-
-  const broadcastUrlChange = () => {
-    const currentHref = window.location.href
-    if (currentHref === lastHref) return
-
-    const previousHref = lastHref
-    lastHref = currentHref
-
-    window.dispatchEvent(
-      new CustomEvent(EVENT_PAGE_URL_CHANGE, {
-        detail: {
-          href: currentHref,
-          previousHref,
-        },
-      }),
-    )
-  }
-
-  window.addEventListener("popstate", broadcastUrlChange)
-  window.addEventListener("hashchange", broadcastUrlChange)
-
-  const originalPushState = history.pushState
-  const originalReplaceState = history.replaceState
-  const patchedPushState = function (this: History, ...args: Parameters<History["pushState"]>) {
-    originalPushState.apply(this, args)
-    broadcastUrlChange()
-  }
-  const patchedReplaceState = function (
-    this: History,
-    ...args: Parameters<History["replaceState"]>
-  ) {
-    originalReplaceState.apply(this, args)
-    broadcastUrlChange()
-  }
-  history.pushState = patchedPushState
-  history.replaceState = patchedReplaceState
-
-  const intervalId = window.setInterval(broadcastUrlChange, 1000)
-
-  broadcasterCleanup = () => {
-    window.removeEventListener("popstate", broadcastUrlChange)
-    window.removeEventListener("hashchange", broadcastUrlChange)
-    window.clearInterval(intervalId)
-
-    if (history.pushState === patchedPushState) {
-      history.pushState = originalPushState
-    }
-    if (history.replaceState === patchedReplaceState) {
-      history.replaceState = originalReplaceState
-    }
-  }
-
-  return () => {
-    broadcasterRefCount--
-    if (broadcasterRefCount <= 0) {
-      broadcasterCleanup?.()
-      broadcasterCleanup = null
-      globalUrlChangeBroadcasterStarted = false
-      broadcasterRefCount = 0
-    }
-  }
 }
 
 /**
@@ -940,7 +832,6 @@ export function destroyCoreModules(): void {
   modules.modelLocker?.stop()
   modules.scrollLockManager?.stop()
   modules.userQueryMarkdownRenderer?.destroy()
-  modules.policyRetryManager?.stop()
   modules.usageCounterManager?.destroy()
 
   modules = {
@@ -956,7 +847,6 @@ export function destroyCoreModules(): void {
     modelLocker: null,
     scrollLockManager: null,
     userQueryMarkdownRenderer: null,
-    policyRetryManager: null,
     usageCounterManager: null,
   }
 }
@@ -985,6 +875,7 @@ export function handleClearAllData(): void {
     } else {
       localStorage.removeItem("ophel_ext_theme_cache")
     }
+    // 历史遗留键：引导状态已迁移至 platform.storage（ophel:guidance:*）
     localStorage.removeItem("ophel:global-search-shortcut-nudge:v1")
   } catch (e) {
     console.warn("Failed to clear theme cache from localStorage:", e)

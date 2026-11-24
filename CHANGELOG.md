@@ -9,9 +9,135 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 🚀 New Features
+
+- **WebDAV automatic backups** — Schedule backups without reading history, keep the latest seven automatic backups per device, and restore manually. (#246, #1062)
+
 ### 🐛 Bug Fixes
 
 - **Gemini notifications and quoting** — Fixed premature or missed reply alerts and false alerts when reopening chats, while respecting foreground notification preferences; quotes now preserve formulas and formatting, avoid long insertion delays and visible navigation codes, and keep selection actions on screen when selecting upward.
+
+---
+
+## [1.3.5][1.3.5] - 2026-11-19
+
+### 🚀 New Features
+
+- **WorkBuddy support** — Added support for WorkBuddy (workbuddy.cn / workbuddy.ai), with outlines, export, prompt insertion, panel avoidance, and host theme sync. (#1050, #1051)
+- **First-run tour** — After accepting the disclaimer, new users go straight into a guided tour starting with Outline, followed by Conversations, Prompts, and Settings. (#1057)
+
+### ✨ Improvements
+
+- **Settings layout and icons** — Site Packs now uses the same content width as other settings pages, with updated navigation and page title icons. (#1052)
+- **Layered settings** — Low-frequency options in cards like Export and Notifications now sit under an "Advanced options" toggle at the bottom of each card, keeping everyday options in focus. (#1055, #1058)
+
+### 🐛 Bug Fixes
+
+- **ChatGPT theme switching** — Fixed an issue where switching between light and dark mode in Ophel did not change ChatGPT's page colors after its interface update. (#1060)
+
+---
+
+## [1.3.4][1.3.4] - 2026-11-16
+
+### 🚀 New Features
+
+- **Dola support** — Added support for Dola (dola.com), Doubao's international version, with the same outlines, export, and panel features as Doubao. (#1046)
+
+### 🐛 Bug Fixes
+
+- **ChatGPT table distortion** — Fixed an issue where tables in ChatGPT answers were stretched and misaligned after opening the panel or changing the site width; tables now stay as wide as the content. (#1037, #1042)
+- **Clean Mode hiding chat input** — Fixed Clean Mode hiding the input box on Qianwen's new chat page; disclaimer hiding on Qianwen and DeepSeek now matches content instead of element position, and Qianwen's "AI-generated content" notice is hidden again. (#1041, #1043, #1045)
+- **Multi-domain site data isolation** — Kimi, Doubao/Dola, and Z.ai now separate local data by domain while sharing settings; existing local data is not migrated, so resync conversations to rebuild the list. (#1047)
+- **Site adaptation updates not applying** — Fixed an issue where pushed site adaptation updates were silently rejected by over-strict validation and never took effect; updates now apply as expected. (#1048)
+
+---
+
+## [1.3.3][1.3.3] - 2026-11-11
+
+### 🚀 New Features
+
+- **Experimental Safari support** — Added desktop Safari experimental adaptation, retaining core functions. It does not currently support system notifications, automatic top tabs after AI generation, and Gemini watermark removal. (#1030)
+
+### ✨ Improvements
+
+- **Send shortcut** — Shortcuts now shows the current send-message key with a link to its setting, which also explains how sending and line breaks work. (#1032)
+- **Panel and outline UI refinement** — Refined panel header chrome, outline toolbar interactions, and empty-state presentation for a cleaner look. (#1038)
+
+### 🐛 Bug Fixes
+
+- **Hover preview triggering smart avoidance** — Fixed an issue where using outline jump in the hover preview panel activated smart avoidance and made the page jitter when the preview closed. (#1036)
+
+---
+
+## [1.3.2][1.3.2] - 2026-11-09
+
+### 🚀 New Features
+
+- **Gemini Notebook Adaptation** — Added Gemini Notebook (formerly NotebookLM) support with outline navigation, theme switching, panel avoidance, prompt insertion, and per-column export. (#546, #1025)
+
+### ✨ Improvements
+
+- **Theme switching animation** — Switching from dark to light mode now shrinks the dark view into the clicked spot, while switching from light to dark still expands outward. (#1024)
+- **Sites without chat management** — The Chats tab is now hidden on unsupported sites, while the global switch remains available and is marked as unsupported on the current site. (#1026)
+- **Gemini Deep Research document navigation** — Scroll to Top, Scroll to Bottom and anchors now target the active document instead of the chat. (#1027)
+
+---
+
+## [1.3.1][1.3.1] - 2026-11-05
+
+### 🚀 New Features
+
+- **Customizable quick access in the popup** — Drag to reorder sites in the popup or in Adapter Center's built-in site list; disabled sites no longer appear, and quick access now shows on every site. (#1019)
+
+### 🐛 Bug Fixes
+
+- **ChatGPT settings page squeezed** — Fixed an issue where enabling Page Width or Smart Avoidance also squeezed ChatGPT's own settings page; only chat pages are adjusted now. (#1020)
+- **Tab title issues** — Fixed the original title not returning after turning off Auto Rename Tab or Hide Tab Title, Hide Tab Title alone not taking effect, and multiple ✅ icons appearing in the title after disabling and re-enabling Ophel on some pages. (#1020)
+- **Perplexity page update adaptation** — Fixed Perplexity's page update breaking the outline and export (missing questions and replies) and preventing prompts from being inserted into the input box. (#1021)
+- **Multi-line prompt insertion issues** — Fixed multi-line prompts losing line breaks or getting scrambled on Perplexity and Kimi, Perplexity wrongly reporting "Insert failed", and the clear button not fully clearing the input box. (#1022)
+- **LongCat AI logged-out page update adaptation** — Fixed the outline and page width settings not working on LongCat AI's redesigned logged-out pages; both logged-in and logged-out pages now work normally. (#1023)
+
+---
+
+## [1.3.0][1.3.0] - 2026-11-01
+
+### 🚀 New Features
+
+- **Hide Ophel on specific pages** — Site Settings can now hide the panel and quick buttons on pages that match a path rule, so you no longer have to disable a whole site for a few pages. (#995, #998)
+- **Turn off Global Search** — Features settings has a new "Enable Global Search" switch; when it's off, Ctrl/⌘+K goes back to the website's own feature. Also fixed outline results in the search popup running their title into the text after it. (#1005)
+- **Export other chats from the list** — Export in a chat's menu now works for chats you haven't opened; on some sites Ophel opens the chat for you first. (#1007)
+- **Qwen Studio conversation management and full export** — Qwen Studio conversations now sync into Conversation Manager, and export or outline generation can use the full conversation history. (#1011, #1016)
+
+### ✨ Improvements
+
+- **Settings reorganized** — Once you pick a site in Site Settings, all of its settings are on one page; the settings menu goes from 10 entries to 8, with repeated descriptions removed and plainer wording. (#987, #988, #989, #996, #999, #1006)
+- **Panel look and theme contrast** — The panel, settings and dialogs are restyled: low-contrast text in the preset themes is fixed, and hover hints now use the app's own tooltip. (#989, #991)
+- **Phone and tablet support** — On phones, the panel slides in from the side; on tablets, tap the edge handle to expand a docked panel. (#990)
+- **Conversation sync and prompt queue** — Conversation sync says which folder it syncs into; the prompt queue accepts prompts with variables, and the chained prompt editor can search prompts. (#1000, #1001)
+
+### 🐛 Bug Fixes
+
+- **Doubao scroll to top not sticking** — Fixed an issue where clicking Scroll to Top right after refreshing a Doubao chat reached the top and then jumped back to the bottom. (#983)
+- **Shortcut recording conflict** — Fixed an issue where a key combination pressed while recording a shortcut in settings also triggered the website's own action; Esc now only cancels the recording instead of closing settings. (#988, #989)
+- **Desktop notifications not showing on Firefox** — Fixed an issue on Firefox-based browsers where desktop notifications did not appear when AI replies finished. (#1003, #1004)
+- **No notifications with Auto Rename Tab off** — Fixed an issue where desktop notifications and the notification sound did not fire when AI replies finished with Auto Rename Tab turned off; switching chats also no longer changes the tab title in that case. (#1012)
+- **Export error on new chat pages** — Fixed an issue where exporting from a new chat page showed "Export failed"; it now shows "Please open the chat first". (#1013)
+- **Advanced Model Usage Estimate misplaced** — Fixed an issue on Gemini, AI Studio and Doubao where the usage estimate panel was squeezed to the right of the input box with vertical text; it now sits above the input box again. (#986)
+
+---
+
+## [1.2.13][1.2.13] - 2026-10-21
+
+### ✨ Improvements
+
+- **Gemini unified layout adaptation** — Adapted to Gemini's unified layout so task (formerly Spark) conversations sync into chat management normally, and restored auto-hide input on redesigned conversation pages. (#977)
+- **Z.ai new domain and input width fix** — Added support for Z.ai's new domain `zchat.z.ai`, and fixed an issue where enabling panel avoidance squeezed the input box on new chat pages. (#979)
+- **Popup quick access and site pack navigation** — The popup now supports multi-entry domain switching with cleaner tile alignment, and clicking unbound site packs jumps directly to the corresponding settings card. (#979, #982)
+
+### 🐛 Bug Fixes
+
+- **Grok page layout update adaptation** — Fixed issues after Grok's page update where the outline failed to generate, panel avoidance covered the chat area, and scroll-to-top/bottom buttons scrolled the sidebar instead of the conversation. (#980)
+- **Missing questions in Doubao long-chat outline** — Fixed an issue in long Doubao conversations where earlier questions went missing from the outline and could not be jumped to. (#981)
 
 ---
 
@@ -1622,6 +1748,13 @@ This is the first official release of Ophel, providing comprehensive enhancement
 
 ---
 
+[1.3.5]: https://github.com/urzeye/ophel/releases/tag/v1.3.5
+[1.3.4]: https://github.com/urzeye/ophel/releases/tag/v1.3.4
+[1.3.3]: https://github.com/urzeye/ophel/releases/tag/v1.3.3
+[1.3.2]: https://github.com/urzeye/ophel/releases/tag/v1.3.2
+[1.3.1]: https://github.com/urzeye/ophel/releases/tag/v1.3.1
+[1.3.0]: https://github.com/urzeye/ophel/releases/tag/v1.3.0
+[1.2.13]: https://github.com/urzeye/ophel/releases/tag/v1.2.13
 [1.2.12]: https://github.com/urzeye/ophel/releases/tag/v1.2.12
 [1.2.11]: https://github.com/urzeye/ophel/releases/tag/v1.2.11
 [1.2.10]: https://github.com/urzeye/ophel/releases/tag/v1.2.10

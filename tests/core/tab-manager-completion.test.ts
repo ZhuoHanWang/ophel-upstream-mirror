@@ -13,7 +13,8 @@ import type { Settings } from "~utils/storage"
 vi.mock("~platform", () => ({
   platform: {
     notify: vi.fn(),
-    focusWindow: vi.fn(),
+    focusWindow: vi.fn().mockResolvedValue(undefined),
+    hasCapability: vi.fn(() => true),
     startCompletionPolling: vi.fn(),
   },
 }))
@@ -35,7 +36,6 @@ type TestManager = Omit<TabManager, never> & {
   isUserAway(): boolean
   startTitleObserver(): void
   stopTitleObserver(): void
-  startTitleUpdateLoop(): void
   getCleanConversationTitle(): string
   applyManagedTitle(): void
   computeStatusPrefix(): string
@@ -93,7 +93,7 @@ function fixture(site = "gemini", settings: Partial<Settings["tab"]> = {}) {
     ...settings,
   }) as unknown as TestManager
   m.lastConversationTitle = "fixture"
-  m.startTitleObserver = m.stopTitleObserver = m.startTitleUpdateLoop = () => {}
+  m.startTitleObserver = m.stopTitleObserver = () => {}
   m.getCleanConversationTitle = () => "fixture"
   m.applyManagedTitle = () => {}
   m.computeStatusPrefix = () => ""
@@ -306,7 +306,7 @@ test("stopping tracking disconnects DOM observation and cancels the pending cloc
     f.turn("one", { busy: true })
     await Promise.resolve()
     assert.equal(vi.mocked(platform.startCompletionPolling).mock.calls.length, 1)
-    f.m.stop()
+    f.m.destroy()
     assert.equal(stopPolling.mock.calls.length, 1)
 
     f.turn("two")
@@ -435,7 +435,7 @@ test("disabled notifications and destroyed manager never send later notification
     f.close()
   }
 })
-test("settings stop/restart baselines history and removes event listeners", () => {
+test("disabling and re-enabling title management keeps pending reply notifications", () => {
   const f = fixture()
   try {
     f.m.start()
@@ -443,15 +443,35 @@ test("settings stop/restart baselines history and removes event listeners", () =
     f.turn("one")
     f.poll(1100)
     f.m.updateSettings({ ...f.m.settings, autoRename: false })
-    assert.equal(f.m.completionTracker, null)
+    assert.notEqual(f.m.completionTracker, null)
+    assert.equal(f.m.isRunning, false)
+    f.poll(2700)
+    assert.equal(f.notices(), 1)
     f.m.updateSettings({ ...f.m.settings, autoRename: true })
     f.poll(8000)
-    assert.equal(f.notices(), 0)
+    assert.equal(f.notices(), 1)
     assert.equal(f.intervals.size, 0)
   } finally {
     f.close()
   }
 })
+test("notifications work when title management starts disabled", () => {
+  const f = fixture("gemini", { autoRename: false })
+  try {
+    f.m.start()
+    assert.equal(f.m.isRunning, false)
+    assert.notEqual(f.m.completionTracker, null)
+    f.m.completionTracker!.submit(1000)
+    f.turn("one")
+    f.poll(1100)
+    f.poll(2700)
+    assert.equal(f.notices(), 1)
+  } finally {
+    f.close()
+  }
+  assert.equal(f.intervals.size, 0)
+})
+
 test("legacy title fallback cannot send a second notification", () => {
   const f = fixture()
   try {

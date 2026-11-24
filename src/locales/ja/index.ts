@@ -1,3 +1,5 @@
+import { outlineSourceMessages } from "../outline-sources"
+
 export const ja = {
   panelTitle: "Ophel",
 
@@ -17,6 +19,25 @@ export const ja = {
     "上のボタンをクリックすると、上記の内容を読み、理解し、同意したことになります。",
   disclaimerContribute: "貢献する",
 
+  // 初回パネルツアー
+  onboardingTourAriaLabel: "パネル機能ツアー",
+  onboardingTourStepOf: "ステップ {current} / {total}",
+  onboardingTourOutlineTitle: "目次",
+  onboardingTourOutlineDesc:
+    "会話の構造をリアルタイムで解析。項目をクリックでジャンプ、検索とブックマークにも対応。",
+  onboardingTourConversationsTitle: "会話管理",
+  onboardingTourConversationsDesc:
+    "サイトの会話がここに自動同期。フォルダとタグで整理して、いつでも検索で見つかります。",
+  onboardingTourPromptsTitle: "プロンプト",
+  onboardingTourPromptsDesc:
+    "よく使うプロンプトをテンプレート化してワンクリック挿入。変数とキュー送信にも対応。",
+  onboardingTourSettingsTitle: "設定",
+  onboardingTourSettingsDesc: "テーマ、ショートカット、バックアップ、サイト適配はこの歯車から。",
+  onboardingTourSkip: "スキップ",
+  onboardingTourPrev: "戻る",
+  onboardingTourNext: "次へ",
+  onboardingTourDone: "はじめる",
+
   tabPrompts: "プロンプト",
   tabSettings: "設定",
 
@@ -29,12 +50,17 @@ export const ja = {
   navPageContent: "ページと内容",
   navFeatures: "機能",
   navPermissions: "権限管理",
-  navBackup: "データ管理",
+  navBackup: "データと権限",
   navAbout: "Ophelについて",
+  navBack: "戻る",
 
   // ======== Options Page Titles & Descriptions ========
   // Site Settings
-  siteSettingsPageDesc: "サイトごとのレイアウトとコンテンツ処理の設定",
+  siteSettingsPageDesc: "サイトごとにページレイアウト、モデルロック、専用機能を設定",
+  siteSelectorLabel: "設定するサイト",
+  siteSettingsOtherSiteHint: "{site} の設定を編集中です。変更は現在のサイトには適用されません",
+  currentSiteBadge: "現在のサイト",
+  siteExclusiveSettingsLabel: "専用設定",
   communitySitePackBadge: "コミュニティパック（コア機能）",
   communitySitePackDesc:
     "このサイトはコミュニティパックによって対応しており、パックがサポートする機能のみ表示されます。",
@@ -53,8 +79,7 @@ export const ja = {
   sitePacksOpenSite: "サイトを開く",
   sitePacksTabBuiltin: "内蔵サイト",
   builtinSitesDesc:
-    "内蔵 AI サイトでの Ophel の有効状態を管理します。無効にすると、そのサイトではパネルとすべての拡張機能が読み込まれなくなります。開いているページは再読み込み後に完全に反映されます",
-  builtinSiteBadge: "内蔵",
+    "内蔵 AI サイトでの Ophel の有効状態を管理します。無効にすると、そのサイトではパネルとすべての拡張機能が読み込まれなくなります。開いているページは再読み込み後に完全に反映されます。ドラッグでポップアップのクイックアクセスの表示順を変更できます",
   builtinSiteCurrentBadge: "現在のサイト",
   builtinSiteEnabledToast: "{site} を再度有効にしました",
   builtinSiteDisabledToast:
@@ -79,7 +104,6 @@ export const ja = {
   sitePacksSourceRegistry: "オンライン",
   sitePacksSourceLocal: "ローカルインポート",
   sitePacksStatusAvailable: "利用可能",
-  sitePacksStatusMatchRequired: "マッチルールが必要",
   sitePacksStatusDisabled: "無効",
   sitePacksStatusIncompatible: "非対応",
   sitePacksStatusPackMissing: "パック未検出",
@@ -120,7 +144,7 @@ export const ja = {
   sitePacksCustomOriginsTitle: "カスタムサイトを追加",
   sitePacksCustomOriginsDesc:
     "自分でホストしている AI サイト（Open WebUI など）を追加し、どのパックで対応するかを選択します。",
-  sitePacksCustomOriginLabel: "HTTPS ドメイン",
+  sitePacksCustomOriginLabel: "サイトのアドレス",
   sitePacksCustomOriginPlaceholder: "https://chat.example.com",
   sitePacksBindingPackLabel: "パック",
   sitePacksBindingPackPlaceholder: "インストール済みパックを選択",
@@ -147,12 +171,8 @@ export const ja = {
   sitePacksMatchGuideAction: "追加手順を見る",
   sitePacksBindingPackRequired: "先にインストール済みのパックを選択してください。",
 
-  generalPageDesc: "拡張機能の動作とインターフェースの設定",
-  appearancePageDesc: "視覚スタイルとテーマのカスタマイズ",
   pageContentPageDesc: "ページレイアウトと表示設定の調整",
-  featuresPageDesc: "機能モジュールの有効化と設定",
-  permissionsPageDesc: "拡張機能の権限を確認・管理します。",
-  backupPageDesc: "データのバックアップとクラウド同期の管理",
+  backupPageDesc: "データのバックアップ、クラウド同期、拡張機能の権限を管理",
   aboutPageDesc: "AIの恩恵を、もっと身近に。",
   tsPlasmoDesc: "ブラウザ拡張機能フレームワーク",
   tsReactDesc: "ユーザーインターフェースライブラリ",
@@ -173,21 +193,36 @@ export const ja = {
   granted: "許可済み",
   notGranted: "未許可",
   revoke: "取り消す",
+  revokePermissionTitle: "権限を取り消す",
   grant: "許可する",
   allowRecommended: "許可（推奨）",
   required: "必須",
+  permissionCheckFailed: "権限を確認できませんでした。更新して再試行してください。",
+  safariWebsiteAccess: "Webサイトへのアクセス",
+  safariWebsiteAccessDesc:
+    "WebDAV同期、画像・添付ファイルのエクスポート、サイトパックのアクセスに使用します。Safariで必要なサイトのみ許可できます。",
+  safariWebsiteAccessManaged: "Safariで管理",
+  safariAllWebsitesAllowed: "すべてのサイトを許可済み",
+  safariWebsiteAccessGuide: "Safariの設定手順を表示",
+  safariWebsiteAccessStep1: "Safari → 設定 → 機能拡張を開き、Ophel Atlasを選択します。",
+  safariWebsiteAccessStep2:
+    "「Webサイトを編集…」で必要なサイトを「許可」にします。全サイトへのアクセスが必要な場合は「すべてのWebサイトで常に許可…」をクリックして確認します。",
+  safariWebsiteAccessStep3:
+    "「Webサイト → Ophel Atlas」で許可を変更・取り消しできます。その後Ophelに戻り、「状態を更新」をクリックします。",
+  safariWebsiteAccessScopeHint:
+    "ここでは全サイトへのアクセスのみを確認します。全サイトを許可していなくても、個別に許可したサイトは利用できます。",
   permissionWebdavAccess: "高度な機能へのアクセス",
   permissionWebdavAccessDesc:
-    "すべてのウェブサイトへのアクセス。WebDAV同期、AI画像の透かし除去、およびインストール済みSite Packがサイトごとの承認なしに対象サイトで動作するために必要です。",
+    "Ophel がサイトをまたいでリソースにアクセスできるようにします。WebDAV 同期、AI 画像の透かし除去、会話内の画像・添付ファイルの書き出し、Site Pack をサイトごとの承認なしで実行するために使用します。",
 
   // Required permissions
   permissionStorage: "ストレージ",
   permissionStorageDesc: "設定、プロンプト、会話データの保存に使用します。",
   permissionNotifications: "通知",
-  permissionNotificationsDesc:
-    "オプション。AIの回答完了時にデスクトップ通知を送信するために使用します。",
+  permissionNotificationsDesc: "AI の回答が完了したらデスクトップ通知を送信します",
   permissionCookies: "クッキー管理",
-  permissionCookiesDesc: "Claudeサイトのクッキーを管理し、SessionKeyの切り替えに使用します。",
+  permissionCookiesDesc:
+    "claude.ai の Session Key クッキーを読み取り・切り替え、Claude アカウントのインポート、テスト、すばやい切り替えに使用します",
   permissionTabs: "タブ",
   permissionTabsDesc: "オプション。現在のタブ状態の検出やセッション管理に使用します。",
   permissionDNR: "ネットワークリクエストルール",
@@ -224,21 +259,14 @@ export const ja = {
   layoutSettingsTitle: "ページ幅制御",
   tabLayout: "レイアウト",
   tabModelLock: "モデルロック",
-  tabGemini: "Gemini",
   enablePageWidthDesc: "チャットページの最大幅を調整します",
   userQueryWidthSettings: "ユーザー入力幅",
   scrollSettings: "スクロール設定",
   contentProcessing: "コンテンツ処理",
-  contentProcessingDesc: "AI回答の処理方法を設定",
   interactionEnhance: "インタラクション強化",
-  interactionEnhanceDesc: "数式やテーブルの操作性を向上",
   exportSettings: "出力設定",
 
   // ======== Features ========
-  outlineSettingsDesc: "アウトライン生成と追従動作の設定",
-  outlineUpdateIntervalDesc: "アウトラインの自動更新間隔（秒）",
-  conversationsSettingsDesc: "会話の同期と表示の設定",
-  readingHistoryDesc: "会話の既読位置を記録し、再開時に復元します",
   day: "日",
   days: "日",
   forever: "永久",
@@ -260,8 +288,7 @@ export const ja = {
   aboutDescription:
     "{appName}は、ChatGPT、Claude、Gemini、DeepSeek、DoubaoなどのAIプラットフォーム向けのブラウザ拡張機能で、アダプターパック（JSONルール）で対応サイトを拡張できます。会話管理、多形式エクスポート、スマートアウトライン、グローバル検索、プロンプトキューなどの効率化ツールに加え、読書進捗の復元、数式レンダリング・コピー、完了通知、モデルロック、ページレイアウト調整などの便利機能を備え、テーマ、ゼンモード、WebDAV同期にも対応。AIとのやり取りをより快適にします。",
   aboutSupportedPlatforms: "対応プラットフォーム",
-  aboutSupportedPlatformsDesc:
-    "現在 {count} 個の AI プラットフォームに対応しており、ポップアップのサイト判定とクイックアクセスと同期しています。",
+  aboutSupportedPlatformsDesc: "現在 {count} 個の AI プラットフォームに対応しています。",
   projectLinks: "プロジェクトリンク",
   githubRepository: "GitHub リポジトリ",
   githubDesc: "GitHub でスターを付けて開発を応援してください",
@@ -270,6 +297,7 @@ export const ja = {
   websiteDesc: "ドキュメントやガイドなどを確認",
   visitWebsite: "サイトを訪問",
   rateAndReview: "Ophelを応援",
+  rateAndReviewAction: "ストアで評価する",
   rateDesc:
     "Ophelを気に入っていただけましたら、ストアで5つ星評価をお願いします！開発の励みになります。",
   communityAndSupport: "コミュニティとサポート",
@@ -297,25 +325,16 @@ export const ja = {
   // ======== Common Buttons/Labels ========
   tabBehaviorTitle: "タブの動作",
   notificationSettings: "完了後の操作",
-  usageMonitorSettingsTitle: "ローカル利用カウンターと推定",
-  usageMonitorSettingsDesc:
-    "入力欄の近くに、ローカル送信回数、しきい値の進捗、概算トークン数を表示します。",
-  usageMonitorExplainLocalOnly:
-    "注: これはローカルのみの推定です。拡張機能は公式の残り枠やサーバー側の実際の上限を把握していません。",
-  usageMonitorExplainNoBackend:
-    "動作: カウントはローカルにのみ保存され、入力欄の近くに軽量パネルを表示します。サイトのバックエンドへ追加の状態は書き込みません。",
-  usageMonitorExplainReset:
-    "リセット: プラットフォームの実際のリセット時刻は変動することがあり、必ずしもローカルの深夜とは一致しません。自動リセットは既定でオフで、手動リセットのほうが安全です。",
-  usageMonitorExplainRender:
-    "パネルは現在の入力欄の上に表示され、ページ内容のための余白を確保します。有効化直後に表示が崩れる場合は、ページを再読み込みするとレイアウトが安定します。",
-  usageMonitorEnabledLabel: "高度なモデル向けのローカルカウンターと推定を有効化",
+  usageMonitorSettingsTitle: "高度なモデルの利用量推定",
+  usageMonitorEnabledLabel: "利用量の推定を表示",
   usageMonitorEnabledDesc:
-    "入力欄の近くに軽量なローカルパネルを表示し、サイトの動作を変えずに現在のアカウント使用量を推定します。",
-  usageMonitorDailyLimitLabel: "1日の会話数の推定上限",
-  usageMonitorDailyLimitDesc: "80% / 100% の警告しきい値に使用します。これはローカル推定値です。",
-  usageMonitorAutoResetLabel: "自動リセットを有効化",
+    "入力欄の上に、この端末で送信した回数とトークン数の推定値を表示します。Ophel はサイトの実際の残り枠を取得できないため、数値は目安です。表示が崩れたときはページを再読み込みしてください。",
+  usageMonitorDailyLimitLabel: "1日の送信回数の上限",
+  usageMonitorDailyLimitDesc:
+    "この回数の 80% と 100% に達すると警告します。これは自分で決める目安で、サイトの実際の上限ではありません。",
+  usageMonitorAutoResetLabel: "毎日自動でリセット",
   usageMonitorAutoResetDesc:
-    "実験的機能: ローカルの日付が変わったときに自動でリセットします。実際のリセット時刻は変動するため、既定では無効です。",
+    "ローカルの日付が変わる 0 時に毎日リセットします。サイトの実際のリセット時刻は異なる場合があるため、既定ではオフです。",
   usageMonitorTodayUsed: "今日の使用",
   usageMonitorLocallyUsed: "ローカル記録",
   usageMonitorInputChars: "入力文字数",
@@ -331,7 +350,7 @@ export const ja = {
   usageMonitorManualMode: "手動モード",
   usageMonitorChartTitle: "利用履歴",
   usageMonitorChartDesc:
-    "ローカルの送信イベントを集計して表示します。時間・日・月ごとに回数または推定トークン数を確認できます。",
+    "時間・日・月ごとに、送信回数またはトークン数の推定値を確認できます。この端末に保存された記録をもとにしています。",
   usageMonitorChartHour: "時間",
   usageMonitorChartDay: "日",
   usageMonitorChartMonth: "月",
@@ -343,27 +362,23 @@ export const ja = {
   usageMonitorChartMetricRoundTrip: "往復",
   usageMonitorChartMetricConversation: "読み込み済みコンテキスト",
   usageMonitorChartMetricOutput: "出力 Tokens",
-  usageMonitorChartDelta: "前のバケット比",
+  usageMonitorChartDelta: "前の期間比",
+  usageMonitorChartMax: "最大値",
   usageMonitorChartMaxConversation: "最大読み込みコンテキスト",
   usageMonitorChartMaxRequest: "最大単一リクエスト",
   usageMonitorChartMaxRoundTrip: "最大単一往復",
   usageMonitorChartMaxOutput: "最大単一出力",
-  usageMonitorChartScrollHint: "横にスクロールしてタイムライン全体を表示できます",
   usageMonitorChartEmpty: "履歴はまだありません",
   enablePrerequisiteToast: "先に「{setting}」を有効にしてください",
-  privacyModeTitle: "プライバシーモード",
+  privacyModeTitle: "タブのプライバシー",
   collapsedButtonsOrderTitle: "クイックボタン",
   quickButtonsOpacityLabel: "クイックボタンの不透明度",
-  quickButtonsOpacityDesc: "クイックボタングループ全体の不透明度を調整します",
   quickButtonsProximityRadiusLabel: "近接検知距離",
   quickButtonsProximityRadiusDesc:
     "マウスがこの範囲（px）に入るとクイックボタンを自動展開。０に設定すると直接ホバー時のみ展開",
   quickButtonsHideWhenPanelOpenLabel: "パネル展開時にクイックボタンを隠す",
-  quickButtonsHideWhenPanelOpenDesc:
-    "パネルを展開したときにクイックボタングループを自動的に非表示にし、パネルを閉じると元に戻します",
 
   quickButtonsBehaviorTitle: "クイックボタンの動作",
-  quickButtonsBehaviorDesc: "クイックボタングループの外観と動作を調整します",
   // ======== Continue existing translations ========
   searchPlaceholder: "プロンプトを検索...",
   addPrompt: "新規プロンプト",
@@ -380,7 +395,7 @@ export const ja = {
   tip1: "{modifier} を長押しで透過モード、パネルの下のコンテンツを操作可能",
 
   tip3: "{shortcut} で{link}を表示",
-  tip4: "{shortcut} で{link}ですべてを検索",
+  tip4: "{shortcut} で{link}を開き、アウトライン・会話・プロンプト・設定をまとめて検索",
   tipGlobalSearchLink: "グローバル検索",
   tipShortcutsLink: "全ショートカット",
   tip5: "{sitePacks}からインストールして、さらに多くのAIサイトでOphelを使えます",
@@ -403,12 +418,16 @@ export const ja = {
   confirm: "確定",
   export: "エクスポート",
   clear: "クリア",
+  more: "その他",
+  default: "デフォルト",
+  unknown: "不明",
+  settingsTabsScrollLeft: "タブを左にスクロール",
+  settingsTabsScrollRight: "タブを右にスクロール",
   error: "エラー",
   operationFailed: "操作に失敗しました",
   deleteSuccess: "削除しました",
   deleteError: "削除に失敗しました",
   loadFailed: "読み込みに失敗しました",
-  selectFileOrPasteFirst: "ファイルを選択するか内容を貼り付けてください",
   restoreError: "復元に失敗しました",
   backupRestoreConfirmMsg:
     'バックアップ "{name}" を復元しますか？現在のデータは上書きされ、開いているAIページが更新されます。',
@@ -416,15 +435,14 @@ export const ja = {
     'クラウドバックアップ "{name}" を削除しますか？この操作は元に戻せません。',
   insertFailed: "挿入に失敗しました",
   maximize: "最大化",
-  browse: "参照...",
+  restoreWindow: "元のサイズに戻す",
   clearAllData: "すべてのデータを消去",
-  clearAllDataDesc: "注意：すべてのローカル設定、プロンプト、会話データが削除されます。",
+  clearAllDataDesc: "ローカルの設定、プロンプト、会話データをすべて完全に削除します。",
   clearAllDataConfirm:
-    "本当にすべてのデータを消去しますか？この操作は取り消せず、すべての設定、プロンプト、会話が削除されます！",
+    "すべてのデータを消去しますか？設定・プロンプト・会話などがすべて削除され、元に戻せません。先にバックアップを書き出すことをおすすめします。",
   clearSuccess: "消去完了。再読み込み中...",
   defaultDir: "デフォルトディレクトリ",
   dangerZone: "危険な操作",
-  dangerZoneDesc: "破壊的な操作（取り消し不可）",
   anchorPoint: "アンカー",
   updateAnchor: "アンカーを更新",
   goToAnchor: "アンカーへ戻る",
@@ -467,9 +485,9 @@ export const ja = {
   promptMergeSuccess: "統合完了：{updated} 更新、{added} 追加",
   promptDeleteConfirm: "このプロンプトは完全に削除されます。",
   promptSettingsTitle: "プロンプト設定",
-  promptSettingsDesc: "プロンプトタブの操作を設定",
   promptSubmitShortcutLabel: "送信ショートカット",
-  promptSubmitShortcutDesc: "手動送信とプロンプト自動送信の両方に適用されます。",
+  promptSubmitShortcutDesc:
+    "チャット入力欄の送信キーを選択します。Ctrl + Enter にすると、Enter で改行します。プロンプトの自動送信とキューからの送信にも適用されます。",
   promptSubmitShortcutEnter: "Enter",
   promptSubmitShortcutCtrlEnter: "Ctrl + Enter",
   promptDoubleClickSendLabel: "ダブルクリックでプロンプト送信",
@@ -477,30 +495,26 @@ export const ja = {
     "有効にすると、ダブルクリックでプロンプトを直接送信します。変数付きプロンプトは確認後に送信されます。",
   promptSent: "プロンプトを送信しました",
   promptSendFailed: "送信に失敗しました。プロンプトは入力欄に残りました",
+  promptClearFailed: "入力欄を消去できませんでした。手動で消去してください。",
   promptQueued: "{count} 件をキューに追加しました",
   promptAddToQueue: "キューに追加",
   promptSplitLinesToQueue: "行ごとに分割してキューに追加",
   promptQueueEnableHint: "先にプロンプトキュー機能を有効にしてください",
   promptEnqueueEmpty: "キューに追加する内容がありません",
-  promptsViewPrompts: "プロンプト",
-  promptsViewChains: "Chains",
-  chainSearchPlaceholder: "Chains を検索",
+  promptsViewPrompts: "単体",
+  promptsViewChains: "Chain",
+  chainSearchPlaceholder: "Chain を検索",
   chainTitleRequired: "Chain 名を入力してください",
-  chainStepRequired: "少なくとも 1 つのプロンプト手順を選択してください",
+  chainStepRequired: "内容のある手順を少なくとも1つ追加してください",
   chainUpdated: "Chain を更新しました",
   chainAdded: "Chain を追加しました",
   chainMissingPrompt: "プロンプトが見つかりません",
-  chainEmpty: "Chains はまだありません",
+  chainEmpty: "Chain はまだありません",
   chainEmptyDescription: "Chain を作成して、複数のプロンプトを順番にキューへ追加します。",
   chainNoSteps: "手順なし",
   chainStepCount: "{count} 手順",
-  chainShownInPopover: "選択ポップオーバーに表示",
-  chainHiddenInPopover: "選択ポップオーバーに非表示",
   chainVariablesCount: "{count} 個の変数",
   chainVariablesNone: "追加変数なし",
-  chainNoPrompts: "先にプロンプトを作成してください",
-  chainNoPromptsDescription:
-    "Chain は既存のプロンプトから作成されるため、少なくとも 1 つのプロンプトが必要です。",
   chainDuplicated: "Chain を複製しました",
   chainDeleteConfirm: "この Chain は完全に削除されます。",
   chainAdd: "Chain を追加",
@@ -511,10 +525,9 @@ export const ja = {
   chainNamePlaceholder: "例: 引用して要約し、フォローアップ",
   chainDescription: "説明",
   chainDescriptionPlaceholder: "この Chain の用途を短く説明",
-  chainIconSvg: "SVG アイコン",
+  chainIconSvg: "アイコン",
   chainIconSvgPlaceholder: '<svg viewBox="0 0 24 24">...</svg>',
   chainIconSvgHelp: "安全な SVG ノードと属性のみ保持します。空欄の場合は既定アイコンを使用します。",
-  chainIconSelected: "アイコン選択済み",
   chainIconNotSelected: "アイコン未選択",
   chainIconSelect: "アイコンを選択",
   chainIconSearchPlaceholder: "アイコンを検索... (例: 翻訳, translate)",
@@ -560,7 +573,11 @@ export const ja = {
   chainIconPresetData: "データ",
   chainIconPresetCalculate: "計算",
   chainIconPresetStatistics: "統計",
-  chainShowInPopover: "選択ポップオーバーに表示",
+  chainShowInPopover: "選択ツールバーに表示",
+  chainHideFromPopover: "選択ツールバーから非表示にする",
+  chainHiddenBadge: "選択ツールバーに非表示",
+  chainDuplicate: "複製を作成",
+  chainPopoverUsageHint: "会話内のテキストを選択し、選択ツールバーでクリックすると実行されます。",
   chainQueueRequiredTitle: "プロンプトキューを有効化",
   chainQueueRequiredDescription:
     "Chain を手順どおり連続実行するにはプロンプトキューが必要です。先に下書きを作成して、後で有効化することもできます。",
@@ -578,14 +595,19 @@ export const ja = {
   chainQuickQuoteViewSettings: "設定を表示",
   chainQuickQuoteEnabledToast: "選択引用を有効化しました",
   chainSteps: "手順",
-  chainStepsHelp: "各手順で既存プロンプトを選び、実行時に順番どおりキューへ追加します。",
+  chainStepsHelp:
+    "各手順で既存プロンプトを選ぶか直接入力し、実行時に順番どおりキューへ追加します。",
   chainStepModePrompt: "既存のプロンプトを使用",
   chainStepModeInline: "直接入力",
   chainStepInlinePlaceholder: "プロンプト内容を直接入力（{{selection}} と {{quote}} 変数に対応）",
   chainAddStep: "手順を追加",
   chainSelectPrompt: "プロンプトを選択",
-  chainVariablesPreview: "変数プレビュー",
+  chainVariablesPreview: "変数",
+  chainVariablesBuiltin: "組み込み（自動入力・クリックで挿入）",
+  chainVariablesManual: "手動で入力",
+  chainInsertVariableNoTarget: "挿入先がありません。先に「直接入力」の手順を追加してください",
   chainExecutionPreview: "実行プレビュー",
+  chainPreviewSampleSelection: "会話で選択したテキスト",
   chainStep: "手順",
   chainStepContentEmpty: "内容なし（手順未設定）",
   expand: "展開",
@@ -595,11 +617,11 @@ export const ja = {
   quickQuoteInserted: "引用を挿入しました",
   quickQuoteChainQueued: "{count} 件をキューに追加しました",
   quickQuoteQuote: "引用",
+  quickQuoteQuoteHint: "選択したテキストを引用として入力欄に挿入します",
+  quickQuoteReplyHint: "選択したテキストを引用し、返信の指示とともに入力欄に入れます",
   quickQuoteReply: "引用返信",
   quickQuoteChainQueueSource: "Chain: {title} · {index}/{total}",
   quickQuoteSettingsTitle: "選択範囲の引用",
-  quickQuoteSettingsDesc:
-    "対応サイトで Ophel の選択範囲引用ポップオーバーを表示するかを制御します。",
   quickQuoteEnabledLabel: "Ophel 選択範囲引用",
   quickQuoteEnabledDesc:
     "有効にすると、対応サイトでテキスト選択後に Ophel の引用ポップオーバーを表示します。ネイティブ引用ポップオーバーがあるサイトはサイト側に任せます。",
@@ -616,6 +638,24 @@ export const ja = {
   panelSettingsTitle: "パネル設定",
   settingOn: "オン",
   settingOff: "オフ",
+  // Hidden pages
+  hiddenPathsTitle: "特定のページで Ophel を非表示",
+  hiddenPathsDesc:
+    "以下のページでは Ophel のパネルとクイックボタンを表示せず、ショートカットも使えなくなります。ページを離れると元に戻ります。",
+  hiddenPathsPlaceholder: "例: /artifact/*",
+  hiddenPathsRegexPlaceholder: "例: ^/(artifact|share)/",
+  hiddenPathsHint:
+    "URL のドメインより後ろの部分を入力します。* は任意の内容に一致します。URL をそのまま貼り付けることもできます。",
+  hiddenPathsRegexHint:
+    "正規表現は URL のドメインより後ろの部分（例: /artifact/abc）と照合されます。",
+  hiddenPathsUseRegex: "正規表現を使う",
+  hiddenPathsRegexBadge: "正規表現",
+  hiddenPathsUseCurrentPage: "現在のページを入力",
+  hiddenPathsHidesCurrentPage:
+    "このルールには現在のページも含まれます。追加するとすぐにこのページから Ophel が消えます。",
+  hiddenPathsInvalidUrl: "この URL を認識できません",
+  hiddenPathsInvalidRegex: "有効な正規表現ではありません",
+  hiddenPathsDuplicate: "このルールはすでに追加されています",
   // Model Lock
   modelLockTitle: "モデルロック",
   modelLockEnabledLabel: "モデルロックを有効化",
@@ -635,7 +675,7 @@ export const ja = {
   geminiMystuffOpenInNewTab: "新しいタブで開く",
   geminiMystuffLocateFailed: "元の会話位置を特定できませんでした",
 
-  userQueryWidthDesc: "ユーザーの発言バブルの最大幅を調整（サイトごとに設定）",
+  userQueryWidthDesc: "ユーザーの発言バブルの最大幅を調整",
   // Category management
   categoryManage: "カテゴリ管理",
   categoryEmpty: "カテゴリがありません。プロンプト作成時にカテゴリを指定して作成してください。",
@@ -666,9 +706,9 @@ export const ja = {
   themeSettings: "テーマ設定",
   currentThemeMode: "現在のモード",
   themeSettingsDesc: "ライトモードとダークモードのプリセットを選択",
-  syncNativePageThemeLabel: "ネイティブページカラーを同期",
+  syncNativePageThemeLabel: "サイトのページ色を同期",
   syncNativePageThemeDesc:
-    "サイトのライト/ダークモードは常に Ophel に追従します。オンにすると、一部のネイティブ要素の色も同期して調整します（一部のサイトでのみ有効）。",
+    "サイトのライト/ダークモードは常に Ophel に追従します。オンにすると、サイト自体の一部の画面要素の色も調整します（一部のサイトのみ対応）。",
   themeLight: "ライト",
   themeSystem: "システム",
   customCSS: "カスタムスタイル",
@@ -691,10 +731,8 @@ export const ja = {
   styleNameRequired: "スタイル名を入力してください",
   newStyle: "新規スタイル",
   editStyleTitle: "スタイルの編集",
-  lightModePreset: "ライトモード設定",
-  lightModePresetDesc: "ライトモード選択時に適用",
-  darkModePreset: "ダークモード設定",
-  darkModePresetDesc: "ダークモード選択時に適用",
+  lightModePreset: "ライトモードのテーマ",
+  darkModePreset: "ダークモードのテーマ",
   primaryColor: "メインカラー",
   secondaryColor: "サブカラー",
   // Theme preset names
@@ -759,18 +797,18 @@ export const ja = {
   assistantMermaidDownloadFailed: "PNGのダウンロードに失敗しました",
   assistantMermaidFullscreenFailed: "全画面表示に失敗しました",
   watermarkRemovalLabel: "画像の透かし除去",
-  watermarkRemovalDesc: "AI生成画像からNanoBananaの透かしを自動的に除去します",
+  watermarkRemovalDesc:
+    "AI生成画像からNanoBananaの透かしを自動的に除去します。Geminiの設定でメディアの透かしをオフにすることもできます。",
   refreshPrompts: "プロンプトを更新",
   themeDark: "ダーク",
   // Page width settings
   pageWidthLabel: "ページ幅",
   pageWidthValueLabel: "幅の指定",
   pageWidthDesc:
-    "チャットページの幅をリアルタイムに調整します（サイトごとに設定）。スマート回避が有効な場合、実際の幅はパネルの安全領域によって制限されることがあります。",
-  enablePageWidth: "ページ幅の拡張を有効化",
+    "チャットページの幅をリアルタイムに調整します。「スマート回避」が有効な場合、パネルを開くとページが場所を空けるため、実際の幅は少し小さくなることがあります。",
   panelAvoidanceTitle: "スマート回避",
   betaBadge: "Beta",
-  panelAvoidanceLabel: "Ophel パネルを避ける",
+  settingsAdvancedToggle: "詳細オプション",
   panelAvoidanceDesc:
     "パネル表示中に現在のサイトのコンテンツ領域を自動調整します。狭い画面では自動的に無効になります。",
   widthValue: "幅",
@@ -781,7 +819,6 @@ export const ja = {
   unitPercent: "パーセント (%)",
 
   // User Query Width Settings
-  enableUserQueryWidth: "ユーザー入力幅の拡張",
   enableUserQueryWidthDesc: "ユーザーの発言バブルの最大幅を調整します",
   userQueryWidthValueLabel: "入力幅",
   // Tab Settings
@@ -800,6 +837,12 @@ export const ja = {
   hideStatusWhenReadLabel: "未読時のみ完了マークを表示",
   hideStatusWhenReadDesc:
     "有効にすると ✅ はタブが非アクティブの時のみ表示され、表示すると自動的に消えます",
+  featureUnavailableOnBrowser: "このブラウザではこの機能を利用できません",
+  completionReminderLabel: "完了リマインダー",
+  completionReminderSoundOnlyDesc:
+    "Safari はシステム通知に対応していません。生成完了時に通知音を再生できます。",
+  exportPartialSuccess:
+    "テキストをエクスポートしました。{count} 件の添付ファイルをダウンロードできませんでした。アーカイブ内の一覧を確認してください。",
   showNotificationLabel: "デスクトップ通知",
   showNotificationDesc: "AIの回答完了時にシステムの通知を送信します",
   notificationSoundLabel: "通知音",
@@ -817,9 +860,13 @@ export const ja = {
   notifyWhenFocusedLabel: "フォーカス時も通知",
   notifyWhenFocusedDesc: "該当ページがアクティブな場合でも通知を送信します",
   autoFocusLabel: "自動でウィンドウを最前面に",
-  autoFocusDesc: "回答完了時にブラウザのウィンドウをアクティブにします",
-  privacyModeLabel: "プライバシーモード",
-  privacyModeDesc: "実際の会話タイトルを隠し、ダミーを表示します",
+  autoFocusDesc:
+    "回答完了時にこのウィンドウへの切り替えを試みます。ブラウザが他のアプリからの切り替えやバックグラウンドでのフォーカスを制限する場合があります",
+  autoFocusUnsupportedDesc: "Safari はウィンドウを自動的に最前面に表示する機能に対応していません。",
+  autoFocusFailed: "ウィンドウを前面に表示できませんでした。手動で戻ってください。",
+  privacyModeLabel: "タブのタイトルを隠す",
+  privacyModeDesc:
+    "ブラウザのタブのタイトルを、下で設定したダミータイトルに置き換えます。ページの内容は変わりません。",
   privacyTitleLabel: "ダミータイトル",
   privacyTitlePlaceholder: "例: Google, 作業用ドキュメント",
   titleFormatLabel: "タイトルフォーマット",
@@ -843,7 +890,6 @@ export const ja = {
 
   bookmarkSettings: "ブックマーク設定",
   bookmarkModeDisableLevel: "ブックマークモードではレベルを調整できません",
-  bookmarkSettingsDesc: "ブックマーク関連の設定",
   inlineBookmarkModeLabel: "ブックマークアイコン",
   inlineBookmarkModeDesc: "見出し横のアイコン表示方法を設定",
   panelBookmarkModeLabel: "パネルのブックマーク",
@@ -864,9 +910,15 @@ export const ja = {
   outlineScrollTop: "アウトラインの一番上へ",
   outlineExpandAll: "すべて展開",
   outlineCollapseAll: "すべて折りたたむ",
+  outlineLevelTooltip: "H{level} まで展開 · {count} 件",
+  outlineLevelQueryTooltip: "ユーザーの質問のみ · {count} 件",
+  magicCodexTitle: "操作のヒントとショートカット",
+  magicCodexCollapse: "ヒントを折りたたむ",
+  magicCodexExpand: "ヒントを展開",
   outlineLocateCurrent: "現在の位置を特定",
   outlineSearch: "目次を検索...",
   outlineSearchResult: " 個の結果",
+  ...outlineSourceMessages["ja"],
   outlineSourceConversation: "会話",
   outlineSourceDocument: "文書",
   outlineSourceSwitchLabel: "目次のソース",
@@ -876,8 +928,9 @@ export const ja = {
   syncingConversations: "会話を同期中...",
   grokSyncingConversations: "会話リストを同期しています。お待ちください...",
   // Tab Order Settings
-  tabOrderSettings: "表示配置",
-  tabOrderDesc: "パネル内の各タブの並び順を調整します（ドラッグで並び替え可能）",
+  tabOrderSettings: "タブ順序",
+  tabOrderDesc:
+    "ドラッグで並び替え。スイッチでパネルタブを制御し、未対応の機能は自動で非表示になります",
   tabOrderAtLeastOne: "少なくとも1つの機能タブを有効にしておく必要があります",
   moveUp: "上へ",
   moveDown: "下へ",
@@ -922,7 +975,7 @@ export const ja = {
   floatingToolbarClearGhostConfirm: "このセッションの無効なブックマーク {count} 件を削除しますか？",
   floatingToolbarClearGhostEmpty: "削除する無効なブックマークはありません。",
   showCollapsedThemeDesc: "パネルを閉じたとき、サイドバーにテーマ切り替えを表示",
-  collapsedButtonsOrderDesc: "サイドバーに表示されるボタンの順序を調整（ドラッグで並び替え可能）",
+  collapsedButtonsOrderDesc: "ハンドルをドラッグしてクイックボタンの表示順を変更します。",
   preventAutoScrollLabel: "自動スクロールを防止",
   preventAutoScrollDesc: "AIの生成中に、ページが勝手に一番下へ移動するのを防ぎます",
   // Panel Mode
@@ -955,7 +1008,6 @@ export const ja = {
   defaultEdgeDistanceLabel: "基本マージン",
   defaultEdgeDistanceDesc: "ページ更新後、ブラウザウィンドウの端からのデフォルトの距離",
   panelWidthLabel: "パネルの幅",
-  panelWidthDesc: "パネルの幅 (px)",
   panelResizeOnHoverLabel: "ホバー時に広げる",
   panelResizeOnHoverDesc:
     "ポインターがフローティングパネル上にある間だけ一時的に広げ、離れると通常の幅に戻します",
@@ -980,9 +1032,10 @@ export const ja = {
   toggleConversations: "会話を表示",
   // Conversations
   tabConversations: "会話管理",
-  conversationsEmpty: "会話がありません",
-  conversationsEmptyHint: "同期ボタンを押してサイドバーからインポートしてください",
+  conversationsEmpty: "まだ会話がありません",
+  conversationsEmptyHint: "新しい会話はこのフォルダに保存",
   conversationsSync: "同期",
+  conversationsSyncTooltip: "このサイトから新しい会話をインポート",
   conversationsSyncing: "同期中...",
   conversationsSynced: "同期完了",
   conversationsAddFolder: "新規フォルダ",
@@ -1001,14 +1054,13 @@ export const ja = {
   conversationsFolderName: "フォルダ名",
   conversationsFolderNamePlaceholder: "フォルダ名を入力",
   conversationsSyncEmpty: "会話が見つかりませんでした",
-  conversationsSyncNoChange: "新しい会話はありません",
+  conversationsSyncNoChange: "「{folder}」は最新です",
+  conversationsSyncUpdated: "{updated} 件の会話を更新しました",
+  conversationsSyncRemoved: "ローカル記録を {removed} 件削除しました",
   conversationsSyncNoSidebarItems:
     "サイドバーで会話が検出できませんでした。サイドバーを開いて再試行してください。",
-  conversationsSyncResult:
-    "同期完了: {scanned} 件確認、{added} 件追加、{updated} 件更新、{deleted} 件削除",
-  conversationsUnsupportedTitle: "{site} の会話は未対応",
-  conversationsUnsupportedDesc: "サイト側の制限により会話一覧を安定して取得できません",
-  conversationsUnsupportedSync: "{site} の会話同期は未対応です",
+  conversationsSyncResult: "{added} 件の会話を「{folder}」に同期しました",
+  conversationsSyncTargetChanged: "新しい会話は「{folder}」に保存されます",
   conversationsLocate: "現在の会話を表示",
   conversationsLocateSuccess: "会話を特定しました",
   conversationsLocateNotFound: "会話が記録にありません。同期を試みます...",
@@ -1018,7 +1070,8 @@ export const ja = {
   minutesAgo: "分前",
   hoursAgo: "時間前",
   daysAgo: "日前",
-  conversationsSelectFolder: "同期先フォルダを選択",
+  conversationsSelectFolder: "同期先フォルダ",
+  conversationsSyncFolderMenuTitle: "新しい会話の保存先",
   conversationsSelectAllFolder: "このフォルダをすべて選択",
   conversationsMoveTo: "会話を移動",
   shortcutToggleScrollLock: "AI生成時の自動スクロールを防止",
@@ -1034,11 +1087,13 @@ export const ja = {
   // Conversation Settings
   conversationsSettingsTitle: "会話設定",
   conversationsSyncUnpinLabel: "ピン留め解除を同期",
-  conversationsSyncUnpinDesc: "クラウドでピン留めが解除された場合、ローカルも解除します",
+  conversationsSyncUnpinDesc:
+    "同期時、サイト側でピン留めが解除された会話は、ローカルでも解除します",
   folderRainbowLabel: "フォルダのレインボー表示",
   folderRainbowDesc: "フォルダごとに背景色をランダムに設定します",
-  conversationsSyncDeleteLabel: "クラウドと同期して削除",
-  conversationsSyncDeleteDesc: "ローカル履歴を削除した際、対応サイトのクラウド履歴も削除します",
+  conversationsSyncDeleteLabel: "サイト上の会話も一緒に削除",
+  conversationsSyncDeleteDesc:
+    "Ophel で会話を削除すると、サイト上の元の会話も削除されます。元に戻せません。",
   conversationsSyncRenameLabel: "クラウドと同期して名前変更",
   conversationsSyncRenameDesc:
     "ローカルで名前を変更した際、{site} のサイドバータイトルも更新します",
@@ -1063,10 +1118,12 @@ export const ja = {
   exportFailed: "出力失敗",
   exportMayBeIncomplete:
     "エクスポートが不完全な可能性があります：一部のコンテンツが完全に読み込まれませんでした。結果を確認してください。",
-  exportNoContent: "内容が見つかりません",
+  exportNoContent: "エクスポートできる内容がありません",
   copySuccess: "コピーしました",
   copyFailed: "コピー失敗",
   exportNeedOpenFirst: "まず会話を開いてください",
+  exportOpenFailed: "会話を開けませんでした。手動で開いて再試行してください",
+  exportOpenBlockedGenerating: "現在の会話は返信を生成中です。完了後にもう一度お試しください",
   exportUserLabel: "ユーザー",
   exportMetaTitle: "書き出し情報",
   exportMetaConvTitle: "タイトル",
@@ -1080,14 +1137,14 @@ export const ja = {
   exportToClipboard: "Markdownをコピー",
   segmentedExportMenuItem: "分割出力...",
   exportMenuItem: "エクスポート...",
+  exportOpenAndExportMenuItem: "開いてエクスポート...",
   segmentedExportTitle: "分割出力",
   segmentedExportDetected: "{count} 個のセグメントを検出",
   segmentedExportSearchPlaceholder: "セグメントを検索...",
   segmentedExportRangePlaceholder: "例: 1-3, 8",
   segmentedExportApplyRange: "範囲を適用",
-  segmentedExportSelectVisible: "表示中を選択",
-  segmentedExportClearVisible: "表示中を解除",
-  segmentedExportInvertVisible: "表示中を反転",
+  segmentedExportSelectAll: "すべて選択",
+  segmentedExportInvert: "選択を反転",
   segmentedExportNoMatches: "一致するセグメントはありません",
   segmentedExportSelected: "{selected} / {total} を選択中",
   segmentedExportModeZip: "ZIP（各セグメントを Markdown）",
@@ -1159,7 +1216,7 @@ export const ja = {
   exportDataBtn: "全データを書き出し",
   importDataBtn: "データを読み込み",
   exportError: "書き出し失敗: ",
-  importConfirm: "データをインポートしますか？現在のすべての設定とデータが上書きされます。",
+  importConfirm: "インポートすると、バックアップに含まれるデータで現在のデータが上書きされます。",
   importSuccess: "インポート完了！ページを再読み込みして適用します。",
   importError: "インポート失敗: ",
   invalidBackupFile: "バックアップファイルの形式が正しくありません",
@@ -1211,14 +1268,31 @@ export const ja = {
   webdavUploadBtn: "アップロード",
   webdavDownloadBtn: "ダウンロード",
   webdavDownloadConfirm: "ダウンロードすると現在のデータは上書きされます。続行しますか？",
-  webdavLastSync: "最終同期",
+  webdavAutoBackup: "自動バックアップ",
+  webdavAutoBackupDesc:
+    "読書履歴を除いて定期的にアップロードします。端末ごとに最新 7 件を保持し、復元は手動で行います。",
+  webdavAutoBackupInterval: "バックアップ間隔",
+  webdavAutoBackupHourly: "1 時間ごと",
+  webdavAutoBackupHours: "{hours} 時間ごと",
+  webdavAutoBackupUserscriptHint:
+    "ユーザースクリプト版では、Ophel が動作するページを少なくとも 1 つ開いておく必要があります。すべて閉じると自動バックアップは停止します。",
+  webdavBackupFailed:
+    "前回のバックアップまたは復元に失敗しました。設定とネットワークを確認して手動で再試行してください。",
+  webdavBusy: "バックアップまたは復元を実行中です。しばらくしてから再試行してください。",
+  webdavCleanupFailed:
+    "バックアップはアップロードされましたが、古い自動バックアップを削除できませんでした（{detail}）。",
+  webdavPermissionDenied:
+    "WebDAV サーバーへのアクセス権限がありません。設定を再保存してアクセスを許可してください。",
+  webdavLastSync: "前回の同期：{time}",
   webdavConnectionSuccess: "接続成功",
   webdavUploadSuccess: "アップロード成功",
   webdavDownloadSuccess: "ダウンロード成功",
-  webdavConfigIncomplete: "先にWebDAVの設定を完了してください",
+  webdavConfigIncomplete: "WebDAV のアドレス、ユーザー名、パスワードを入力してください",
   webdavAuthFailed: "認証に失敗しました。ユーザー名とパスワードを確認してください",
-  webdavConnectionFailed: "接続に失敗しました",
-  webdavUploadFailed: "アップロード失敗",
+  webdavConnectionFailed:
+    "接続に失敗しました（{detail}）。WebDAV のアドレスとネットワークを確認してください",
+  webdavUploadFailed:
+    "アップロードに失敗しました（{detail}）。アカウントの権限、フォルダー、ネットワークを確認してください",
   webdavDownloadFailed: "ダウンロード失敗",
   webdavFileNotFound: "リモートファイルが見つかりません",
   webdavInvalidFormat: "バックアップファイルの形式が不正です",
@@ -1234,16 +1308,29 @@ export const ja = {
   importDataDesc: "バックアップファイルから復元します",
 
   fullBackup: "全データバックアップ",
-  fullBackupDesc: "すべてのアカウントデータと設定を書き出します（推奨）",
+  fullBackupDesc:
+    "すべてのデータと設定を書き出します。Claude の Session Key も含まれるため、ファイルは大切に保管してください。",
   promptsBackup: "プロンプトのみ",
   promptsBackupDesc: "プロンプトライブラリのみを書き出します（タグ・フォルダ除く）",
   settingsBackup: "設定のみ",
   settingsBackupDesc: "UIの設定と好みの設定のみを書き出します",
 
-  selectFile: "ファイルを選択",
   noFileSelected: "ファイルが選択されていません",
-  dataPreview: "データプレビュー",
-  pastePlaceholder: "JSONデータを貼り付けるか、上のファイル選択を使用してください...",
+  pastePlaceholder: "バックアップ JSON をここに貼り付け…",
+  recommendedBadge: "おすすめ",
+  backupDropZoneTitle: "バックアップファイルをドロップ、またはクリックして選択",
+  backupDropZoneHint: "Ophel で書き出した JSON バックアップに対応",
+  backupPasteJson: "JSON を貼り付け",
+  backupPastedSource: "貼り付けた JSON",
+  backupSummaryContents: "内容",
+  backupContentSettings: "設定",
+  backupContentPrompts: "プロンプト",
+  backupContentConversations: "会話とフォルダー",
+  backupContentReadingHistory: "閲覧履歴",
+  backupContentBookmarks: "お気に入り",
+  backupContentClaudeKeys: "Claude セッションキー",
+  backupContentUsage: "利用統計",
+  backupContentSitePacks: "サイトパック",
   importBtn: "インポート",
 
   webdavConfig: "WebDAV設定",
@@ -1269,6 +1356,11 @@ export const ja = {
   backupManagement: "バックアップ管理",
   backupNow: "バックアップ",
   defaultDirHint: "デフォルト: ophel",
+  showPassword: "パスワードを表示",
+  hidePassword: "パスワードを隠す",
+  webdavTesting: "テスト中…",
+  webdavUploading: "バックアップ中…",
+  webdavNeverSynced: "まだ同期していません",
   unsavedChanges: "未保存",
   restore: "復元",
   localBackup: "ローカルバックアップ",
@@ -1333,24 +1425,25 @@ export const ja = {
 
   // ======== Shortcuts Settings Page ========
   navShortcuts: "ショートカット設定",
-  shortcutsPageDesc: "クイック操作のためのキーボードショートカットを設定",
   shortcutsInteractionGroup: "独立設定",
   shortcutsInteractionGroupDesc:
     "このグループの設定は常に有効で、「カスタムショートカットを有効化」トグルの影響を受けません",
   shortcutsGlobalSettings: "全般ショートカット設定",
   enableShortcuts: "カスタムショートカットを有効化",
-  enableShortcutsDesc: "すべてのカスタムキーボードショートカットを有効または無効にします",
   globalShortcutUrl: "グローバルショートカットURL",
   globalShortcutUrlDesc: "グローバルショートカット {shortcut} を押したときに開くURL",
   resetShortcuts: "デフォルトに戻す",
   resetShortcutsConfirm: "すべてのショートカットを初期値に戻しますか？",
-  pressAnyKey: "キーを押してください...",
+  pressAnyKey: "キーを押してください（Esc で取消）",
   shortcutConflict: '競合: "{name}"',
   globalShortcutsTitle: "グローバルショートカット",
   globalShortcutsDesc: "ブラウザのどこでも動作します。拡張機能の管理画面から設定してください。",
   openBrowserShortcuts: "ブラウザのショートカット設定を開く",
   shortcutNotSet: "未設定",
   shortcutRemove: "削除",
+  shortcutsGlobalSearchOpenSettings: "グローバル検索の設定を開く",
+  shortcutsSendMessageOpenSettings: "送信ショートカットの設定を開く",
+  shortcutSendMessage: "メッセージを送信",
 
   // Shortcut Categories
   shortcutCategoryNavigation: "ナビゲーション",
@@ -1367,6 +1460,8 @@ export const ja = {
   shortcutTogglePanelMode: "パネルモードを切り替える（スナップ/フロート）",
   shortcutToggleTheme: "テーマ切り替え",
   shortcutOpenSettings: "設定を開く",
+  shortcutSwitchTabGroup: "パネルのタブ切り替え",
+  shortcutExpandLevelGroup: "指定した階層まで展開",
   shortcutSwitchTab1: "第1タブへ",
   shortcutSwitchTab2: "第2タブへ",
   shortcutSwitchTab3: "第3タブへ",
@@ -1418,6 +1513,8 @@ export const ja = {
   outlineDisabled: "目次機能が無効です",
   conversationsDisabled: "会話管理機能が無効です",
   exportStarted: "会話をエクスポート中です。このページは操作しないでください...",
+  exportOverlayOpening: "会話を開いています...",
+  exportOverlayHintBackground: "バックグラウンドで会話を取得しています。しばらくお待ちください。",
   exportOverlayLoadingHistory: "会話全体を読み込んでいます...",
   exportOverlayPreparing: "エクスポート内容を準備しています...",
   exportOverlayExtracting: "会話内容を抽出しています...",
@@ -1452,16 +1549,17 @@ export const ja = {
   modelSelectorNotFound: "モデル選択ボタンが見つかりませんでした",
 
   // ======== Claude Session Key Management ========
-  geminiSettingsTab: "Gemini専用",
   claudeSessionKeyTitle: "セッションキー管理",
   claudeSessionKeyDesc: "Claudeアカウントの管理と切り替え",
   claudeCurrentUsing: "現在:",
   claudeNoKeySelected: "未選択 - セッションキーを追加またはインポートしてください",
-  claudePleaseAddKey: "まずセッションキーを追加してください",
   claudeAddKey: "追加",
+  claudeKeyNameLabel: "名前",
   claudeImportFromBrowser: "ブラウザからインポート",
   claudeImportJSON: "JSONインポート",
   claudeExportJSON: "JSONエクスポート",
+  claudeExportWarning:
+    "書き出したファイルには Session Key がそのまま含まれます。アカウントのログイン情報と同じ扱いなので、大切に保管し、他人に共有しないでください。",
   claudeNoKeys: "セッションキーがありません",
   claudeNoKeysHint: "「追加」または「ブラウザからインポート」で開始してください",
   claudeKeyValid: "有効",
@@ -1473,7 +1571,6 @@ export const ja = {
   claudeKeyDelete: "削除",
   claudeKeyCopied: "クリップボードにコピーしました",
   claudeKeyCopyFailed: "コピー失敗",
-  claudeKeyDoubleTapCopy: "ダブルクリックでフルキーをコピー",
   claudeCopyKey: "Session Keyをコピー",
   claudeCopied: "コピー完了",
   claudeAlreadyUsing: "このセッションキーは既に使用中です",
@@ -1484,7 +1581,6 @@ export const ja = {
   claudeKeyDeleted: "削除しました",
   claudeKeyTesting: "テスト中",
   claudeGenerating: "AIが生成中のため、完了後に試してください",
-  claudeAddKeyNameTitle: "セッションキー追加 - 名前を入力",
   claudeAddKeyNamePlaceholder: "例: メインアカウント, サブ",
   claudeAddKeyValueTitle: "セッションキー追加 - キーを入力",
   claudeAddKeyValuePlaceholder: "sk-ant-sid01-...",
@@ -1516,8 +1612,6 @@ export const ja = {
   restoreSuccess: "復元成功、ページを更新します...",
 
   // ======== AI Studio 設定 ========
-  aistudioSettingsTitle: "AI Studio 設定",
-  aistudioSettingsDesc: "AI Studio ページ読み込み時のデフォルト動作を設定",
   aistudioDefaultModel: "デフォルトモデル",
   aistudioDefaultModelNone: "指定なし（システムデフォルト）",
   aistudioDefaultModelCustom: "カスタムモデルID...",
@@ -1540,16 +1634,14 @@ export const ja = {
   aistudioModelsError: "モデルリストの取得に失敗しました",
 
   // ======== ChatGPT 設定 ========
-  chatgptSettingsTitle: "ChatGPT 設定",
-  chatgptSettingsDesc: "ChatGPT ページのデフォルト動作を構成",
   chatgptMarkdownFixLabel: "Markdown 太字修正",
   chatgptMarkdownFixDesc: "ChatGPT の回答でレンダリングされない **太字** テキストを修正します",
-  chatgptCodeBlockBatchMountLabel: "コードブロックの一括マウント",
+  chatgptCodeBlockBatchMountLabel: "コードブロックを分割して読み込む",
   chatgptCodeBlockBatchMountDesc:
-    "長い会話を開く・切り替える際にコードエディターをまとめてマウントし、ページのフリーズを軽減します",
-  chatgptStreamingRenderOptimizeLabel: "ストリーミング描画の最適化",
+    "長い会話を開く・切り替えるときに、コードブロックを分割して読み込み、ページのフリーズを軽減します",
+  chatgptStreamingRenderOptimizeLabel: "生成中はアニメーションを減らす",
   chatgptStreamingRenderOptimizeDesc:
-    "回答の生成中にメッセージ領域のアニメーションとトランジションを一時停止し、描画負荷を抑えます",
+    "回答の生成中はメッセージ領域のアニメーションとトランジションを一時停止し、動作の重さを軽減します",
   chatgptDisableBackdropBlurLabel: "背景ぼかしを無効化",
   chatgptDisableBackdropBlurDesc:
     "背景ぼかし効果をオフにして、長い会話をスクロールしたときのコマ落ちを減らします。ページの見た目が少し変わります",
@@ -1566,7 +1658,6 @@ export const ja = {
   exportCustomModelName: "カスタムAI名",
   exportCustomModelNameDesc: "エクスポート時のAI表示名（デフォルト: サイト名）",
   exportFilenameTimestamp: "エクスポート名にタイムスタンプを追加",
-  exportFilenameTimestampDesc: "エクスポートしたファイル名の末尾にタイムスタンプを追加します",
   exportIncludeThoughtsLabel: "エクスポートに思考過程を含める",
   exportThoughtCollapsedLabel: "思考過程",
   exportIncludeThoughtsDesc:
@@ -1580,6 +1671,7 @@ export const ja = {
   exportStyleCleanOption: "クリーンスタイルを使用（装飾絵文字なし）",
   exportImageAlt: "画像",
   exportShowIndexJsonUnsupported: "JSON エクスポートでは番号付けはサポートされません",
+  exportOptionsOutlineCopyHint: "目次のコピーではこれらのオプションは使用されません",
   exportMarkdownDividerLabel: "Markdown 区切り線",
   exportMarkdownDividerDesc:
     "エクスポート時のメッセージ間の区切り文字列をカスタマイズ（デフォルト: ---）",
@@ -1617,7 +1709,6 @@ export const ja = {
     "サイトパック {site} を有効にしました。開いているページを再読み込みすると反映されます",
   popupPackDisabledToast:
     "サイトパック {site} を無効にしました。開いているページを再読み込みすると反映されます",
-  popupSiteTileDisabledTooltip: "このサイトで Ophel は無効です。クリックするとサイトを開きます",
   popupQuickAccess: "クイックアクセス",
   popupSitePackUnbound: "サイト未追加",
   popupSwitchSiteEntry: "サイトの入口を切り替え",
@@ -1629,19 +1720,12 @@ export const ja = {
   popupSettings: "設定",
 
   // Policy Retry
-  policyRetryLabel: "ポリシー遮断時の自動再試行",
-  policyRetryDesc: "企業のポリシーによりメッセージが遮断された場合、自動的に再送信を試みる",
-  maxRetriesLabel: "最大再試行回数",
-  retryCountSuffix: "回 (同じ質問)",
-  policyRetryActive: "ポリシーによる遮断、再試行中 ({current}/{max})",
-  policyRetryLimitReached: "再試行回数の上限に達しました",
   preventAutoScrollEnabled: "スクロールロックが有効になりました",
   preventAutoScrollDisabled: "スクロールロックが無効になりました",
 
   // ツールボックスメニュー
   toolboxMenu: "ツールボックス",
   toolboxMenuTitle: "ツールボックスメニュー",
-  toolboxMenuDesc: "ツールボックスのポップアップメニューに表示する機能を設定",
   // Global Settings Search
   globalSearchCategoryAll: "すべて",
   globalSearchCategoryOutline: "アウトライン",
@@ -1658,6 +1742,13 @@ export const ja = {
   globalSearchSiteClaude: "Claude",
   globalSearchSiteGrok: "Grok",
   globalSearchSiteZai: "Z.ai",
+  globalSearchSiteChatglm: "ChatGLM",
+  globalSearchSiteDoubao: "Doubao",
+  globalSearchSiteKimi: "Kimi",
+  globalSearchSiteQianwen: "Qianwen",
+  globalSearchSiteQwenAi: "Qwen Studio",
+  globalSearchSiteYuanbao: "Yuanbao",
+  globalSearchSiteIma: "ima",
   globalSearchPlaceholderAll: "すべてを検索",
   globalSearchPlaceholderOutline: "アウトラインを検索",
   globalSearchPlaceholderSettings: "設定を検索",
@@ -1676,18 +1767,12 @@ export const ja = {
   globalSearchEmptyPrompts: "プロンプト結果がありません",
   globalSearchEmptyCurrentSession: "現在のセッションに結果がありません",
   globalSearchCategoriesLabel: "グローバル検索カテゴリ",
-  globalSearchPageDesc: "Search Everywhere の検索動作と操作の詳細を設定します",
-  globalSearchTriggerHint: "起動方法：{shortcut}",
-  globalSearchTriggerDoubleShift: "Shift を2回押す",
   globalSearchMatchingSettingsTitle: "検索マッチング",
-  globalSearchMatchingSettingsDesc: "Search Everywhere の結果マッチング方式を設定します",
   globalSearchShortcutSettingLabel: "グローバル検索ショートカット",
   globalSearchShortcutSettingDesc:
     "ショートカット設定に移動して、グローバル検索ショートカットをカスタマイズまたは無効化します。",
   globalSearchShortcutSettingAction: "設定へ移動",
   globalSearchPromptSettingsTitle: "プロンプト動作",
-  globalSearchPromptSettingsDesc:
-    "Search Everywhere でプロンプト結果に Enter を押したときの動作を選択します",
   globalSearchPromptEnterBehaviorLabel: "Search Everywhere のプロンプト Enter 動作",
   globalSearchPromptEnterBehaviorDesc:
     "スマート：変数がなければ直接挿入し、必要時は変数ダイアログを開きます。位置のみ：プロンプト一覧へ切り替えて対象を定位します。",
@@ -1695,13 +1780,16 @@ export const ja = {
   globalSearchPromptEnterBehaviorLocate: "位置のみ",
   globalSearchEnableFuzzySearchLabel: "あいまい検索を有効化",
   globalSearchEnableFuzzySearchDesc:
-    "有効にすると、Search Everywhere はタイトル、フォルダー、タグ、プロンプト内容、設定IDに対してあいまい一致を使用します。",
+    "有効にすると、Search Everywhere はタイトル、フォルダー、タグ、プロンプト内容、設定項目にあいまい一致を使用します。",
   globalSearchFuzzySearchToggle: "あいまい",
   globalSearchFuzzySearchToggleAria: "あいまい検索を切り替え",
   globalSearchFooterTips: "Enter で移動 · ↑↓ で選択 · Tab でカテゴリ切替 · Esc で閉じる",
   globalSearchShortcutNudge: "次回からは {shortcut} ですばやく開けます",
   doubleShiftToSearch: "Shift を2回押してグローバル検索を開く",
-  doubleShiftToSearchDesc: "Shift キーを素早く2回押すとグローバル検索を開きます",
+  globalSearchEnabledLabel: "グローバル検索を有効化",
+  globalSearchEnabledDesc:
+    "オフにするとグローバル検索のすべての起動方法が無効になり、{shortcut} はサイト本来の機能に戻ります",
+  globalSearchEnabledDescNoShortcut: "オフにするとグローバル検索のすべての起動方法が無効になります",
   globalSearchShortcutNudgeDismiss: "今後は表示しない",
   globalSearchContextCurrentItem: "{current}件目",
   globalSearchContextShownProgress: "表示済み {shown}/{total}",
@@ -1755,6 +1843,8 @@ export const ja = {
   queueRemove: "削除",
   queuePlaceholderIdle: "プロンプトを入力し、{key}で直接送信...",
   queuePlaceholderBusy: "AI生成中、{key}でキューに追加...",
+  queueSend: "送信",
+  queueEnqueue: "キューに追加",
   queueStatusIdle: "AI待機中",
   queueStatusBusy: "AI生成中",
   queueSettingLabel: "プロンプトキュー",
@@ -1769,14 +1859,23 @@ export const ja = {
   queueBatchImport: "一括追加",
   queueBatchImportTitle: "キューに一括追加",
   queueBatchImportDesc: "複数のプロンプトを貼り付け、選択したルールで分割してキューに追加します。",
+  queueBatchImportDescLibrary: "プロンプトライブラリから選択し、選んだ方法でキューに追加します。",
   queueBatchTextTab: "テキスト",
   queueBatchLibraryTab: "プロンプトライブラリ",
   queueBatchLibraryModeLabel: "追加方法",
   queueBatchLibraryModeSingle: "各プロンプトを1件として追加",
+  queueBatchLibraryModeLine: "各プロンプトを行ごとに分割",
   queueBatchLibrarySearchLabel: "プロンプトライブラリ",
   queueBatchLibrarySearchPlaceholder: "プロンプトを検索",
   queueBatchLibraryEmpty: "プロンプトが見つかりません",
-  queueBatchLibraryVariablePrompt: "キューに追加する前に、プロンプトタブで変数を入力してください",
+  queueBatchLibraryVariablePrompt:
+    "変数を含むプロンプトは、「キューに追加」を押した後に変数の入力を求められます。",
+  queueBatchVariableFillEmpty:
+    "「{title}」は変数を入力しても内容が空です。少なくとも1つ入力してください",
+  queueBatchLibraryVariableBadge: "変数あり",
+  queueBatchLibraryLimitHint: "先頭の {count} 件のみ表示しています。検索で絞り込んでください",
+  queueBatchLibrarySelectAll: "すべて選択",
+  queueBatchLibrarySelectedCount: "{selected} / {total} 件を選択中",
   queueBatchSplitModeLabel: "分割方法",
   queueBatchSplitModeLine: "行ごとに分割",
   queueBatchSplitModeDelimiter: "カスタム区切り文字",
@@ -1788,34 +1887,30 @@ export const ja = {
     "複数のプロンプトを貼り付けると、ルールに従って分割してキューに追加します",
   queueBatchPreviewTitle: "プレビュー",
   queueBatchPreviewCount: "{count}件を追加します",
-  queueBatchPreviewEmpty: "追加できる内容がありません",
+  queueBatchPreviewEmptyLibrary: "プロンプトを選択すると、ここにプレビューが表示されます",
+  queueBatchPreviewEmptyText: "内容を貼り付けると、ここにプレビューが表示されます",
   queueBatchPreviewMore: "さらに {count} 件あります",
   queueBatchImportAction: "キューに追加",
   queueBatchImportSuccess: "{count}件のプロンプトをキューに追加しました",
   queueBatchImportEmpty: "追加できるプロンプトがありません",
   zenModeTitle: "禅モード",
-  zenModeLabel: "禅モードを有効にする",
-  zenModeDesc:
-    "サイドバーとナビゲーション要素を非表示にして、現在の会話に集中します（各サイトごとに個別に設定）",
+  zenModeDesc: "サイドバーとナビゲーション要素を非表示にして、現在の会話に集中します",
   zenModeExitButton: "禅モードを終了",
   zenModeExitButtonVisibleLabel: "終了ボタンを表示",
   zenModeExitButtonVisibleDesc:
     "オフにすると、ページ上の「禅モードを終了」ボタンを非表示にします。クイックボタンまたはショートカットから引き続き禅モードを終了できます。",
   cleanModeTitle: "クリーンモード",
-  cleanModeLabel: "クリーンモードを有効にする",
   cleanModeDesc:
-    "免責事項、広告、ダウンロードボタンなどの不要な要素を非表示にして、よりクリーンなインターフェースを実現します（各サイトごとに個別に設定）",
+    "免責事項、広告、ダウンロードボタンなどの不要な要素を非表示にして、よりクリーンなインターフェースを実現します",
   autoHideInputTitle: "入力欄の自動非表示",
-  autoHideInputLabel: "アイドル時に入力欄を自動折りたたみ",
   autoHideInputDesc:
-    "未送信テキストがない状態でカーソルが離れると入力欄を非表示にし、ホバーまたはフォーカス時に即座に展開します（サイトごとに個別設定）",
+    "未送信テキストがない状態でカーソルが離れると入力欄を非表示にし、ホバーまたはフォーカス時に即座に展開します",
   extensionUpdateNoticeKicker: "拡張機能を更新しました",
   extensionUpdateNotice:
     "Ophel Atlas が更新されました。最新バージョンを引き続き使うには、このページを再読み込みしてください。",
   extensionUpdateNoticeWithVersion:
     "Ophel Atlas が v{version} に更新されました。最新バージョンを引き続き使うには、このページを再読み込みしてください。",
   extensionUpdateNoticeAction: "ページを再読み込み",
-  releaseNotesKicker: "新着情報",
   releaseNotesTitle: "Ophel Atlas v{version}",
   releaseNotesPublishedOn: "{date} リリース",
   releaseNotesOpen: "新着情報",
@@ -1833,9 +1928,9 @@ export const ja = {
   "featureTip-panel-mode-toggle-desc":
     "フローティングモードとエッジスナップモードを素早く切り替える",
   "featureTip-panel-mode-toggle-path":
-    "{shortcut}を押すかタイトルバーをダブルクリックしてパネル表示モードを素早く切り替え",
+    "{shortcut}を押すかタイトルバーをダブルクリックして、フローティングと自動スナップを切り替え",
   "featureTip-panel-mode-toggle-path-dblclick":
-    "タイトルバーをダブルクリックしてパネル表示モードを素早く切り替え",
+    "タイトルバーをダブルクリックして、フローティングと自動スナップを切り替え",
   "featureTip-shortcuts-title": "キーボードショートカット一覧",
   "featureTip-shortcuts-desc": "すべてのキーボードショートカットを確認・カスタマイズ",
   "featureTip-shortcuts-path": "{shortcut}でショートカット一覧を開く",
@@ -1866,10 +1961,11 @@ export const ja = {
   // アダプター設定の更新
   remoteConfigSettingsTitle: "アダプター設定の更新",
   remoteConfigAutoUpdateLabel: "アダプター設定を自動更新",
-  remoteConfigAutoUpdateDesc: "24 時間に 1 回までチェックします。",
+  remoteConfigAutoUpdateDesc:
+    "内蔵サイトの最新ルールを自動でダウンロードし、サイトの仕様変更による不具合を修正します。確認は 24 時間に 1 回までです。",
   remoteConfigRegistrySourceLabel: "開発用 Registry ソース",
   remoteConfigRegistrySourceDesc:
-    "開発ビルドのみ使用できます。完全な index.json URL を入力し、空欄にすると既定のソースを使います。",
+    "完全な index.json URL を入力してください。空欄にすると既定のソースを使います。",
   remoteConfigRegistrySourcePlaceholder: "https://staging.example.com/index.json",
   remoteConfigRegistrySourceApplyButton: "適用",
   remoteConfigRegistrySourceApplied:
@@ -1888,7 +1984,8 @@ export const ja = {
   remoteConfigResetBuiltinButton: "組み込み設定に戻す",
   remoteConfigResettingButton: "復元中…",
   remoteConfigPrivacyDesc:
-    "更新確認は静的 CDN への GET リクエストのみで、会話内容やアカウント情報は含みません。",
+    "更新の確認では設定ファイルをダウンロードするだけで、会話内容やアカウント情報はアップロードしません。",
+  sitePacksAdvancedTitle: "開発者向けオプション",
   remoteConfigCheckUpdated:
     "新しいアダプター設定をダウンロードしました。対象の AI ページを再読み込みすると適用されます。",
   remoteConfigCheckUpToDate: "アダプター設定は最新です。",
@@ -1909,7 +2006,7 @@ export const ja = {
     "ローカル Registry の確認に失敗（{url}）：{error}。pnpm registry:serve が起動しているか確認してください。",
   remoteConfigLocalRegistryUseButton: "ローカル Registry を使う",
   remoteConfigLocalRegistryHint:
-    "先に pnpm registry:serve を実行してから「{button}」を押してください。ローカル署名鍵は開発ビルドでのみ信頼されます。",
+    "先に pnpm registry:serve を実行してから「{button}」を押してください。ループバック（127.0.0.1 / localhost）のソースはすべてのビルドでローカル署名鍵を信頼します。",
   remoteConfigLocalRegistrySourceApplied:
     "ローカル Registry ソースに切り替え、更新確認を開始しました。",
   remoteConfigLocalRegistryPermissionDenied:

@@ -27,6 +27,7 @@ out/
 output/
 build/
 dist/
+/downloads/
 /registry/dist/
 /.registry-dist/
 
@@ -42,9 +43,14 @@ docs/site/.vitepress/.temp
 docs/site/.vitepress/cache
 docs/site/.vitepress/dist
 
+.impeccable/hook.cache.json
+.impeccable/config.local.json
+.impeccable/critique
+
 .playwright-mcp
 .playwright-cli
 assets/assistant-mermaid-vendor.js
+/assets/locales/messages.json
 comparison_result.txt
 test-results/
 

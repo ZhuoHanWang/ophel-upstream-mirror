@@ -4,6 +4,15 @@
 
   "disabledSites": [],
 
+  "quickAccessOrder": [],
+
+  "hiddenPaths": {
+    "<siteId 或站点实例 key>": [
+      { "pattern": "/artifact/*", "regex": false },
+      { "pattern": "^/(share|public)/", "regex": true }
+    ]
+  },
+
   "remoteConfig": {
     "autoUpdate": true,
     "registrySourceUrl": ""
@@ -21,13 +30,6 @@
     "width": 320,
     "resizeOnHover": false,
     "hoverWidth": 520
-  },
-
-  "geminiEnterprise": {
-    "policyRetry": {
-      "enabled": false,
-      "maxRetries": 3
-    }
   },
 
   "content": {
@@ -206,6 +208,7 @@
   },
 
   "globalSearch": {
+    "enabled": true,
     "promptEnterBehavior": "smart",
     "enableFuzzySearch": false,
     "doubleShift": false
@@ -303,7 +306,7 @@
     "username": "",
     "password": "",
     "syncMode": "manual",
-    "syncInterval": 30,
+    "syncInterval": 1440,
     "remoteDir": "ophel",
     "dataSources": ["settings", "conversations", "prompts", "claudeSessionKeys"]
   },

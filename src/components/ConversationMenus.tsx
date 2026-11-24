@@ -206,7 +206,7 @@ interface FolderMenuProps {
 }
 
 export const FolderMenu: React.FC<FolderMenuProps> = ({
-  folder: _folder,
+  folder,
   anchorEl,
   onClose,
   onSelectAll,
@@ -231,39 +231,44 @@ export const FolderMenu: React.FC<FolderMenuProps> = ({
           <BatchIcon size={13} />
         </span>
       </MenuButton>
-      <MenuButton
-        onClick={() => {
-          onClose()
-          onRename()
-        }}>
-        <span
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "16px",
-          }}>
-          <span>{t("conversationsRename")}</span>
-          <RenameIcon size={13} />
-        </span>
-      </MenuButton>
-      <MenuButton
-        danger
-        onClick={() => {
-          onClose()
-          onDelete()
-        }}>
-        <span
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "16px",
-          }}>
-          <span>{t("conversationsDelete")}</span>
-          <DeleteIcon size={13} />
-        </span>
-      </MenuButton>
+      {/* 默认文件夹（收件箱）不能重命名、删除，只保留全选 */}
+      {!folder.isDefault && (
+        <>
+          <MenuButton
+            onClick={() => {
+              onClose()
+              onRename()
+            }}>
+            <span
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "16px",
+              }}>
+              <span>{t("conversationsRename")}</span>
+              <RenameIcon size={13} />
+            </span>
+          </MenuButton>
+          <MenuButton
+            danger
+            onClick={() => {
+              onClose()
+              onDelete()
+            }}>
+            <span
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "16px",
+              }}>
+              <span>{t("conversationsDelete")}</span>
+              <DeleteIcon size={13} />
+            </span>
+          </MenuButton>
+        </>
+      )}
     </ContextMenu>
   )
 }
@@ -281,6 +286,8 @@ interface ConversationMenuProps {
   onSetTags: () => void
   onMoveTo: () => void
   onExport: () => void
+  /** 导出这条对话需要先在页面里打开它（站点无法按 ID 直接导出），菜单文案要说明这一点 */
+  exportOpensConversation?: boolean
   onDelete: () => void
 }
 
@@ -295,6 +302,7 @@ export const ConversationMenu: React.FC<ConversationMenuProps> = ({
   onSetTags,
   onMoveTo,
   onExport,
+  exportOpensConversation = false,
   onDelete,
 }) => {
   return (
@@ -391,7 +399,9 @@ export const ConversationMenu: React.FC<ConversationMenuProps> = ({
             justifyContent: "space-between",
             gap: "16px",
           }}>
-          <span>{t("exportMenuItem")}</span>
+          <span>
+            {t(exportOpensConversation ? "exportOpenAndExportMenuItem" : "exportMenuItem")}
+          </span>
           <ExportIcon size={13} />
         </span>
       </MenuButton>

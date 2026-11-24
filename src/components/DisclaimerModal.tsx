@@ -5,7 +5,7 @@ import { GITHUB_REPO_URL } from "~utils/donate-channels"
 import { OPHEL_FONT_FAMILY_CSS_VAR } from "~utils/font"
 import { t } from "~utils/i18n"
 
-export const DisclaimerModal: React.FC = () => {
+export const DisclaimerModal: React.FC<{ onAgree: () => void }> = ({ onAgree }) => {
   const { settings, setSettings } = useSettingsStore()
   const isHydrated = useSettingsHydrated()
 
@@ -16,6 +16,7 @@ export const DisclaimerModal: React.FC = () => {
 
   const handleAgree = () => {
     setSettings({ hasAgreedToTerms: true })
+    onAgree()
   }
 
   return (
@@ -137,6 +138,12 @@ export const DisclaimerModal: React.FC = () => {
           transform: rotate(360deg) scale(1.1);
           border-color: #3b82f6;
           box-shadow: 0 10px 15px -3px rgba(59, 130, 246, 0.2);
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .disclaimer-icon-img {
+            transition: none;
+          }
         }
 
         .disclaimer-slogan-container {

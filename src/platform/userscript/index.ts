@@ -13,6 +13,7 @@ import type {
   Platform,
   PlatformCapability,
 } from "../types"
+import type { AIStudioModelsResponse } from "~utils/messaging"
 import {
   getKatexStylesText as getUserscriptKatexStylesText,
   renderKatexToMathML,
@@ -61,6 +62,16 @@ export const platform: Platform = {
   type: "userscript",
 
   storage: userscriptStorage,
+  webdav: {
+    async request(...args) {
+      const { userscriptWebDAVRequest } = await import("./webdav")
+      return userscriptWebDAVRequest(...args)
+    },
+    async runAction(...args) {
+      const { userscriptWebDAV } = await import("./webdav")
+      return userscriptWebDAV.runAction(...args)
+    },
+  },
 
   math: {
     renderKatexToString,
@@ -195,7 +206,7 @@ export const platform: Platform = {
     return window.__OPHEL_NOTIFICATION_SOUND_URLS__?.[presetId]
   },
 
-  focusWindow(): void {
+  async focusWindow(): Promise<void> {
     window.focus()
   },
 
@@ -204,15 +215,20 @@ export const platform: Platform = {
   },
 
   hasCapability(cap: PlatformCapability): boolean {
-    // 油猴版不支持这些能力
-    const unsupported: PlatformCapability[] = [
-      "cookies",
-      "permissions",
-      "tabs",
-      "declarativeNetRequest",
-      "commands",
-    ]
-    return !unsupported.includes(cap)
+    const capabilities: Record<PlatformCapability, boolean> = {
+      cookies: false,
+      permissions: false,
+      browserManagedHostPermissions: false,
+      tabs: false,
+      declarativeNetRequest: false,
+      commands: false,
+      watermarkRemoval: true,
+      notifications: true,
+      windowFocus: true,
+      // 油猴脚本管理器不提供卸载回调，无法跳转问卷页
+      uninstallSurvey: false,
+    }
+    return capabilities[cap]
   },
 
   async getClaudeSessionKey() {
@@ -381,5 +397,12 @@ export const platform: Platform = {
     } catch (err) {
       return { success: false, error: (err as Error).message }
     }
+  },
+
+  async getAIStudioModels(): Promise<AIStudioModelsResponse> {
+    // 动态导入独立模块：adapters vendor 构建会把它 stub 掉，
+    // 避免 ~adapters 整树进入 vendor bundle
+    const { getAIStudioModelsFromPage } = await import("./aistudio-model-list")
+    return getAIStudioModelsFromPage()
   },
 }

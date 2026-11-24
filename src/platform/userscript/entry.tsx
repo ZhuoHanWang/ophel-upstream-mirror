@@ -2,15 +2,19 @@ import React from "react"
 import ReactDOM from "react-dom/client"
 
 import type { SiteAdapter } from "~adapters/base"
+import { SYNC_TARGET_HINT_STORAGE_KEY } from "~constants/storage-keys"
 import { BACKUP_EXCLUDED_STORAGE_KEYS, BACKUP_USER_DATA_STORAGE_KEYS } from "~core/backup-codec"
-import { startPageUrlChangeBroadcaster } from "~core/modules-init"
+import { startPageUrlChangeBroadcaster } from "~core/page-url-change-broadcaster"
 import { applyOphelPlatformFontClass } from "~utils/font"
+import { GUIDANCE_IDS, guidanceStorageKey } from "~utils/guidance"
+import { matchesHiddenPath } from "~utils/hidden-paths"
 import { EVENT_PAGE_URL_CHANGE } from "~utils/messaging"
 
 import { USERSCRIPT_RESOURCE_DEFINITIONS } from "./resource-manifest"
 import { injectGeminiCanvasCodeBridge } from "./gemini-canvas-inject"
 import { getInitialUserscriptLanguage, primeUserscriptLocales, subscribeI18nChanges } from "./i18n"
 import { injectScrollLock } from "./scroll-lock-inject"
+import { injectKeyboardGuard } from "./keyboard-guard-inject"
 import { injectYuanbaoMonacoWrap } from "./yuanbao-monaco-wrap-inject"
 import { injectChatGptCmBatchMount } from "./chatgpt-cm-mount-inject"
 
@@ -214,8 +218,11 @@ if (typeof chrome === "undefined" || !chrome.storage) {
   const KNOWN_STORAGE_KEYS = Array.from(
     new Set([
       ...BACKUP_USER_DATA_STORAGE_KEYS,
+      // 引导状态键从规则表派生，新增引导自动纳入 get(null) 与 clear-all
+      ...GUIDANCE_IDS.map(guidanceStorageKey),
       "ophel:global-search-shortcut-nudge:v1",
       "ophel:releaseNotesState",
+      SYNC_TARGET_HINT_STORAGE_KEY,
       "ophel:clearAllFlag",
       "ophel:restoreFlag",
     ]),
@@ -377,6 +384,8 @@ if (!shouldRun) {
   // 必须在 document-start 时同步执行，在页面代码加载前劫持滚动 API
   // 否则 ChatGPT 等平台可能缓存原始 API 引用，导致位置锁被绕过
   injectScrollLock()
+  // 键盘屏障同理：必须先于站点脚本劫持 addEventListener（等效 keyboard-guard-main.ts）
+  injectKeyboardGuard()
   injectGeminiCanvasCodeBridge()
   injectYuanbaoMonacoWrap()
   injectChatGptCmBatchMount()
@@ -391,6 +400,8 @@ if (!shouldRun) {
  * document-start 时 DOM 尚未就绪，需等待 document.readyState 变化
  */
 async function init() {
+  const { startUserscriptWebDAVBackup } = await import("./webdav")
+  startUserscriptWebDAVBackup()
   void import("./remote-config")
     .then(({ checkUserscriptRemoteConfigOnStartup }) => checkUserscriptRemoteConfigOnStartup())
     .then((result) => {
@@ -520,6 +531,19 @@ async function init() {
           return getEffectiveAdapter(store.getState().settings.disabledSites)
         }, [])
 
+        // settings-store 加载前不渲染：与扩展端等 hydration 完成再挂载一致，避免隐藏页面上面板先闪一下
+        const [settingsLoaded, setSettingsLoaded] = React.useState(false)
+        // 当前页面命中该站点的隐藏规则时不挂载 UI；离开这些页面会自动恢复
+        const [isPageHidden, setIsPageHidden] = React.useState(false)
+        const resolvePageHidden = React.useCallback((adapter: SiteAdapter | null): boolean => {
+          const store = settingsStoreRef.current
+          if (!store || !adapter) return false
+          return matchesHiddenPath(
+            store.getState().settings.hiddenPaths[adapter.getSiteSettingsKey()],
+            window.location.pathname,
+          )
+        }, [])
+
         React.useEffect(
           () =>
             subscribeI18nChanges(() => {
@@ -539,15 +563,17 @@ async function init() {
             const syncAdapter = () => {
               const next = resolveCurrentAdapter()
               setCurrentAdapter((prev) => (prev === next ? prev : next))
+              setIsPageHidden(resolvePageHidden(next))
             }
             syncAdapter()
+            setSettingsLoaded(true)
             unsubscribe = useSettingsStore.subscribe(syncAdapter)
           })
           return () => {
             disposed = true
             unsubscribe?.()
           }
-        }, [resolveCurrentAdapter])
+        }, [resolveCurrentAdapter, resolvePageHidden])
 
         React.useEffect(() => {
           const stopBroadcaster = startPageUrlChangeBroadcaster()
@@ -555,6 +581,7 @@ async function init() {
           const handleUrlChange = () => {
             const nextAdapter = resolveCurrentAdapter()
             setCurrentAdapter((prev) => (prev === nextAdapter ? prev : nextAdapter))
+            setIsPageHidden(resolvePageHidden(nextAdapter))
           }
 
           window.addEventListener(EVENT_PAGE_URL_CHANGE, handleUrlChange)
@@ -566,9 +593,9 @@ async function init() {
             window.removeEventListener("hashchange", handleUrlChange)
             stopBroadcaster()
           }
-        }, [resolveCurrentAdapter])
+        }, [resolveCurrentAdapter, resolvePageHidden])
 
-        if (!currentAdapter) return null
+        if (!settingsLoaded || !currentAdapter || isPageHidden) return null
         return React.createElement(App, {
           key: currentAdapter.getSiteInstanceKey(),
           adapter: currentAdapter,
@@ -695,9 +722,8 @@ async function init() {
         adapter.afterPropertiesSet({})
 
         const siteId = adapter.getSiteId()
-        const siteInstanceKey = adapter.getSiteInstanceKey()
         if (adapter.canClaimLegacySiteData()) {
-          claimLegacySiteSettings(siteId, siteInstanceKey)
+          claimLegacySiteSettings(siteId, adapter.getSiteSettingsKey())
         }
 
         // ========== 初始化所有核心模块（使用共享模块） ==========
@@ -713,7 +739,6 @@ async function init() {
           adapter,
           settings,
           siteId,
-          siteInstanceKey,
           isStale: () => generation !== initGeneration || activeAdapter !== adapter,
         }
 

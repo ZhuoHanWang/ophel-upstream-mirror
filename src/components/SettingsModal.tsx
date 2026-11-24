@@ -5,48 +5,32 @@
 import React, { useEffect, useRef, useState } from "react"
 
 import type { SiteAdapter } from "~adapters/base"
-import {
-  AboutIcon,
-  AppearanceIcon,
-  BackupIcon,
-  ClearIcon,
-  FeaturesIcon,
-  GeneralIcon,
-  KeyboardIcon,
-  MaximizeIcon,
-  PageContentIcon,
-  PermissionsIcon,
-  RestoreIcon,
-  SitePacksIcon,
-  SearchIcon,
-} from "~components/icons"
-import ModelLockSettingsContent from "~components/ModelLockSettingsContent"
+import { ClearIcon, MaximizeIcon, RestoreIcon } from "~components/icons"
 import { Tooltip } from "~components/ui/Tooltip"
-import { SidebarCommunityLinks } from "~components/SidebarCommunityLinks"
 import { NAV_IDS, resolveSettingsNavigateDetail, type SettingsNavigateDetail } from "~constants"
 import { useHasUnseenReleaseNotes } from "~hooks/useHasUnseenReleaseNotes"
-import { platform } from "~platform"
 import { useSettingsHydrated, useSettingsStore } from "~stores/settings-store"
-import { SidebarFooter } from "~tabs/options/components/SidebarFooter"
+import { SettingsCompactBar, SettingsSidebar } from "~tabs/options/components/SettingsSidebar"
 import AboutPage from "~tabs/options/pages/AboutPage"
 import AppearancePage from "~tabs/options/pages/AppearancePage"
 import BackupPage from "~tabs/options/pages/BackupPage"
 import FeaturesPage from "~tabs/options/pages/FeaturesPage"
-import GlobalSearchPage from "~tabs/options/pages/GlobalSearchPage"
 import GeneralPage from "~tabs/options/pages/GeneralPage"
-import PermissionsPage from "~tabs/options/pages/PermissionsPage"
 import ShortcutsPage from "~tabs/options/pages/ShortcutsPage"
 import SitePacksPage from "~tabs/options/pages/SitePacksPage"
 import SiteSettingsPage from "~tabs/options/pages/SiteSettingsPage"
-import { APP_DISPLAY_NAME, getAppIconUrl } from "~utils/config"
-import { attachEditableKeyboardFocusGuard, OPHEL_INTERACTION_LAYER_PROPS } from "~utils/dom-toolkit"
+import {
+  isSettingsNavPage,
+  SETTINGS_NAV_ITEMS,
+  useSettingsCompactNav,
+} from "~tabs/options/settings-nav"
+import {
+  attachEditableKeyboardFocusGuard,
+  isEventFromEscapeLayer,
+  OPHEL_INTERACTION_LAYER_PROPS,
+} from "~utils/dom-toolkit"
 import { setLanguage, t } from "~utils/i18n"
 import { scrollWithinSettingsContent } from "~utils/settings-scroll"
-
-const getLocalizedLabel = (labelKey: string, fallback: string): string => {
-  const localized = t(labelKey)
-  return localized === labelKey ? fallback : localized
-}
 
 const FOCUSABLE_SETTINGS_MODAL_SELECTOR = [
   "a[href]",
@@ -78,57 +62,6 @@ const getFocusableElements = (container: HTMLElement): HTMLElement[] =>
     isFocusableElementVisible,
   )
 
-// 导航菜单定义
-const NAV_ITEMS: Array<{
-  id: string
-  Icon: React.ComponentType<{ size?: number }>
-  labelKey: string
-  label: string
-  beta?: boolean
-}> = [
-  {
-    id: NAV_IDS.GENERAL,
-    Icon: GeneralIcon,
-    labelKey: "navGeneral",
-    label: "General",
-  },
-  {
-    id: NAV_IDS.APPEARANCE,
-    Icon: AppearanceIcon,
-    labelKey: "navAppearance",
-    label: "Appearance",
-  },
-  { id: NAV_IDS.FEATURES, Icon: FeaturesIcon, labelKey: "navFeatures", label: "Features" },
-  {
-    id: NAV_IDS.SITE_SETTINGS,
-    Icon: PageContentIcon,
-    labelKey: "navSiteSettings",
-    label: "Site Settings",
-  },
-  {
-    id: NAV_IDS.SITE_PACKS,
-    Icon: SitePacksIcon,
-    labelKey: "navSitePacks",
-    label: "Site Packs",
-    beta: true,
-  },
-  {
-    id: NAV_IDS.GLOBAL_SEARCH,
-    Icon: SearchIcon,
-    labelKey: "navGlobalSearch",
-    label: "Global Search",
-  },
-  { id: NAV_IDS.SHORTCUTS, Icon: KeyboardIcon, labelKey: "navShortcuts", label: "Shortcuts" },
-  { id: NAV_IDS.BACKUP, Icon: BackupIcon, labelKey: "navBackup", label: "Backup & Data" },
-  {
-    id: NAV_IDS.PERMISSIONS,
-    Icon: PermissionsIcon,
-    labelKey: "navPermissions",
-    label: "Permissions",
-  },
-  { id: NAV_IDS.ABOUT, Icon: AboutIcon, labelKey: "navAbout", label: "About" },
-]
-
 interface SettingsModalProps {
   isOpen: boolean
   onClose: () => void
@@ -146,6 +79,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const siteId = adapter.getSiteId()
   const siteInstanceKey = adapter.getSiteInstanceKey()
+  // 主题等站点设置按站点共享：多 host 内置站点必须读写裸 siteId 键，
+  // 不能随 origin 分区，否则与运行时的 getSiteSettingsKey 读取脱节
+  const siteSettingsKey = adapter.getSiteSettingsKey()
   const [activePage, setActivePage] = useState<string>(NAV_IDS.GENERAL)
   const hasUnseenReleaseNotes = useHasUnseenReleaseNotes()
   const [initialSubTab, setInitialSubTab] = useState<string | undefined>(undefined)
@@ -153,11 +89,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     null,
   )
   const [isMaximized, setIsMaximized] = useState(false)
+  const { isCompact, pane: compactPane, showPage, showNav } = useSettingsCompactNav()
   const { settings } = useSettingsStore()
   const isHydrated = useSettingsHydrated()
   const contentRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null) // 容器引用
   const restoreFocusRef = useRef<HTMLElement | null>(null)
+  // 打开弹窗时触发元素是否处于键盘焦点；鼠标点开的关闭后不归还焦点，避免 ESC 关闭时凭空出现焦点环和 tooltip
+  const triggerHadFocusVisibleRef = useRef(false)
   const titleId = "ophel-settings-modal-title"
   const highlightTimerRef = useRef<number | undefined>(undefined)
   const highlightedElementRef = useRef<HTMLElement | null>(null)
@@ -176,11 +115,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }, [activePage])
 
+  // 窄屏下每次打开都从导航屏开始。在关闭时复位而不是打开时：带页面的导航请求
+  // 会在打开的同一轮把 pane 切到页面屏，打开时复位会把它覆盖掉
+  useEffect(() => {
+    if (!isOpen) showNav()
+  }, [isOpen, showNav])
+
   // 打开时聚焦弹窗标题，关闭时恢复到触发元素
   useEffect(() => {
     if (!isOpen) return
 
     restoreFocusRef.current = getDeepActiveElement()
+    triggerHadFocusVisibleRef.current = restoreFocusRef.current?.matches(":focus-visible") ?? false
     const focusTimer = window.setTimeout(() => {
       const container = containerRef.current
       if (!container) return
@@ -195,8 +141,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       window.clearTimeout(focusTimer)
       const restoreElement = restoreFocusRef.current
       restoreFocusRef.current = null
+      const shouldRestoreFocus = triggerHadFocusVisibleRef.current
+      triggerHadFocusVisibleRef.current = false
 
-      if (!restoreElement?.isConnected) {
+      if (!shouldRestoreFocus || !restoreElement?.isConnected) {
         return
       }
 
@@ -220,6 +168,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // 内部浮层（下拉、快捷键录制、语言菜单）自行消费 Esc，只关最上层
+        if (isEventFromEscapeLayer(e)) return
         onClose()
         return
       }
@@ -257,7 +207,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const handleNavigate = (e: CustomEvent<SettingsNavigateDetail>) => {
       const resolved = resolveSettingsNavigateDetail(e.detail || {})
 
-      if (resolved.page && NAV_ITEMS.some((item) => item.id === resolved.page)) {
+      if (resolved.page && isSettingsNavPage(resolved.page)) {
         setActivePage(resolved.page)
       }
 
@@ -268,11 +218,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       } else {
         setLocateRequest(null)
       }
+
+      // 外部导航指向具体页面或设置项，窄屏直接进入页面屏
+      showPage()
     }
     window.addEventListener("ophel:navigateSettingsPage", handleNavigate as EventListener)
     return () =>
       window.removeEventListener("ophel:navigateSettingsPage", handleNavigate as EventListener)
-  }, [])
+  }, [showPage])
 
   // 定位并高亮目标设置项
   useEffect(() => {
@@ -371,6 +324,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }, [isOpen, siteId])
 
+  // 弹窗打开期间开启键盘屏障：站点在 window/document 捕获阶段的快捷键监听
+  // 由主世界劫持层跳过（keyboard-guard-main.ts / keyboard-guard-inject.ts），
+  // 避免弹窗内按键（如录制快捷键）穿透触发站点自身快捷键
+  useEffect(() => {
+    if (!isOpen) return
+
+    document.documentElement.dataset.ophelKeyboardShield = "1"
+    return () => {
+      delete document.documentElement.dataset.ophelKeyboardShield
+    }
+  }, [isOpen])
+
   // 禁止背景滚动
   useEffect(() => {
     if (isOpen) {
@@ -400,6 +365,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         return (
           <GeneralPage
             siteId={siteId}
+            currentSiteCapabilities={adapter.getFeatureCapabilities()}
+            currentSiteEnforcesCapabilities={adapter.getFeatureCapabilityPolicy() === "strict"}
             initialTab={initialSubTab}
             locateSettingId={locateRequest?.settingId}
             onPanelHoverWidthPreviewChange={onPanelHoverWidthPreviewChange}
@@ -412,23 +379,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             siteInstanceKey={siteInstanceKey}
             adapter={adapter}
             initialTab={initialSubTab}
-            modelLockContent={
-              <ModelLockSettingsContent siteId={siteInstanceKey} siteName={adapter.getName()} />
-            }
           />
         )
       case NAV_IDS.SITE_PACKS:
         return <SitePacksPage initialTab={initialSubTab} />
       case NAV_IDS.APPEARANCE:
-        return <AppearancePage siteId={siteInstanceKey} initialTab={initialSubTab} />
+        return <AppearancePage siteId={siteSettingsKey} initialTab={initialSubTab} />
       case NAV_IDS.FEATURES:
         return <FeaturesPage siteId={siteId} initialTab={initialSubTab} />
-      case NAV_IDS.GLOBAL_SEARCH:
-        return <GlobalSearchPage siteId={siteId} />
       case NAV_IDS.SHORTCUTS:
         return <ShortcutsPage siteId={siteId} />
-      case NAV_IDS.PERMISSIONS:
-        return <PermissionsPage siteId={siteId} />
       case NAV_IDS.BACKUP:
         return <BackupPage siteId={siteId} initialTab={initialSubTab} onNavigate={setActivePage} />
       case NAV_IDS.ABOUT:
@@ -437,6 +397,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         return (
           <GeneralPage
             siteId={siteId}
+            currentSiteCapabilities={adapter.getFeatureCapabilities()}
+            currentSiteEnforcesCapabilities={adapter.getFeatureCapabilityPolicy() === "strict"}
             initialTab={initialSubTab}
             onPanelHoverWidthPreviewChange={onPanelHoverWidthPreviewChange}
           />
@@ -448,23 +410,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     <div className="settings-modal-overlay" {...OPHEL_INTERACTION_LAYER_PROPS} onClick={onClose}>
       <div
         ref={containerRef}
-        className={`settings-modal-container ${isMaximized ? "maximized" : ""}`}
+        className={`settings-modal-container ${isMaximized ? "maximized" : ""} ${isCompact ? "is-compact" : ""}`}
+        data-compact-pane={isCompact ? compactPane : undefined}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}>
-        {/* 关闭按钮 */}
+        {/* 窗口操作：关闭在上，最大化在下；窄屏已经全屏，不提供最大化 */}
         <div className="settings-modal-actions">
-          <Tooltip content={isMaximized ? t("restore") : t("maximize")}>
-            <button
-              type="button"
-              className="settings-modal-action-btn"
-              aria-label={isMaximized ? t("restore") : t("maximize")}
-              onClick={() => setIsMaximized(!isMaximized)}>
-              {isMaximized ? <RestoreIcon size={16} /> : <MaximizeIcon size={16} />}
-            </button>
-          </Tooltip>
           <Tooltip content={t("close")}>
             <button
               type="button"
@@ -474,59 +428,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <ClearIcon size={16} />
             </button>
           </Tooltip>
+          {!isCompact && (
+            <Tooltip content={isMaximized ? t("restoreWindow") : t("maximize")}>
+              <button
+                type="button"
+                className="settings-modal-action-btn"
+                aria-label={isMaximized ? t("restoreWindow") : t("maximize")}
+                onClick={() => setIsMaximized(!isMaximized)}>
+                {isMaximized ? <RestoreIcon size={16} /> : <MaximizeIcon size={16} />}
+              </button>
+            </Tooltip>
+          )}
         </div>
 
-        {/* 侧边栏 */}
-        <aside className="settings-sidebar">
-          <div className="settings-sidebar-header">
-            <div className="settings-sidebar-logo">
-              <img src={getAppIconUrl()} alt={APP_DISPLAY_NAME} />
-              <span id={titleId} tabIndex={-1}>
-                {APP_DISPLAY_NAME}
-              </span>
-            </div>
-          </div>
-          <nav className="settings-sidebar-nav">
-            {NAV_ITEMS.filter((item) => {
-              // 油猴脚本环境中过滤掉 permissions 导航项
-              if (!platform.hasCapability("permissions") && item.id === NAV_IDS.PERMISSIONS)
-                return false
-              return true
-            }).map((item) => (
-              <button
-                key={item.id}
-                className={`settings-nav-item ${activePage === item.id ? "active" : ""}`}
-                onClick={() => {
-                  setActivePage(item.id)
-                  setInitialSubTab(undefined)
-                  setLocateRequest(null)
-                }}>
-                <span className="settings-nav-item-icon">
-                  <item.Icon size={22} />
-                </span>
-                <span className={`settings-nav-item-label${item.beta ? " has-badge" : ""}`}>
-                  {getLocalizedLabel(item.labelKey, item.label)}
-                  {item.id === NAV_IDS.ABOUT && hasUnseenReleaseNotes ? (
-                    <span className="settings-nav-unread-dot" aria-hidden="true" />
-                  ) : null}
-                </span>
-                {item.beta && (
-                  <span className="settings-beta-badge">
-                    {getLocalizedLabel("betaBadge", "Beta")}
-                  </span>
-                )}
-              </button>
-            ))}
+        {/* 侧边栏；窄屏下是导航屏 */}
+        <SettingsSidebar
+          items={SETTINGS_NAV_ITEMS}
+          activePage={activePage}
+          onSelect={(page) => {
+            setActivePage(page)
+            setInitialSubTab(undefined)
+            setLocateRequest(null)
+            showPage()
+          }}
+          hasUnseenReleaseNotes={hasUnseenReleaseNotes}
+          siteId={siteSettingsKey}
+          titleId={titleId}
+        />
 
-            {/* 左下角社区链接图标 */}
-            <SidebarCommunityLinks />
-          </nav>
+        {isCompact && compactPane === "page" && <SettingsCompactBar onBack={showNav} />}
 
-          {/* 侧边栏底部快捷设置 */}
-          <SidebarFooter siteId={siteInstanceKey} />
-        </aside>
-
-        {/* 内容区 */}
+        {/* 内容区；窄屏下是页面屏 */}
         <main className="settings-content" ref={contentRef}>
           {renderPage()}
         </main>

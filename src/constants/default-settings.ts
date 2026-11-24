@@ -81,7 +81,12 @@ export const DEFAULT_SETTINGS: Settings = {
   language: "auto",
   hasAgreedToTerms: false,
 
-  disabledSites: [],
+  // Gemini Enterprise 长期未跟进更新，新用户默认停用；已有用户保留持久化选择
+  disabledSites: ["gemini-enterprise"],
+
+  quickAccessOrder: [],
+
+  hiddenPaths: {},
 
   remoteConfig: {
     autoUpdate: true,
@@ -100,13 +105,6 @@ export const DEFAULT_SETTINGS: Settings = {
     width: 320,
     resizeOnHover: false,
     hoverWidth: 520,
-  },
-
-  geminiEnterprise: {
-    policyRetry: {
-      enabled: false,
-      maxRetries: 3,
-    },
   },
 
   content: {
@@ -254,6 +252,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
 
   globalSearch: {
+    enabled: true,
     promptEnterBehavior: "smart",
     enableFuzzySearch: false,
     doubleShift: false,
@@ -341,7 +340,7 @@ export const DEFAULT_SETTINGS: Settings = {
     username: "",
     password: "",
     syncMode: "manual",
-    syncInterval: 30,
+    syncInterval: 1440,
     remoteDir: "ophel",
     dataSources: ["settings", "conversations", "prompts", "claudeSessionKeys"], // 默认包括所有数据
   },

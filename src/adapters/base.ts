@@ -6,12 +6,13 @@
 
 import type { CompletionSnapshot } from "~core/completion-tracker"
 import type { MarkdownFixerConfig } from "~core/markdown-fixer"
+import { isBuiltinSiteId } from "~constants/defaults"
 import { extractConversationTitleFromDocumentTitle } from "~utils/conversation-title"
 import { DOMToolkit } from "~utils/dom-toolkit"
 import { createExportAssetCollector, type ExportAssetCollector } from "~utils/export-assets"
 import type { ExportBundle, ExportFormat, ExportMessage } from "~utils/exporter"
 import { t } from "~utils/i18n"
-import { createSiteInstanceKey } from "~utils/site-identity"
+import { createSiteInstanceKey, isMultiHostBuiltinSite } from "~utils/site-identity"
 import type { ExportPackaging } from "~utils/storage"
 import type { VirtualOutlinePositionSnapshot } from "~utils/virtual-outline-position"
 
@@ -36,6 +37,11 @@ export interface OutlineItem {
 }
 
 export type OutlineSourceKind = "conversation" | "document"
+
+export interface OutlineNavigationContext {
+  key: string
+  container: HTMLElement | null
+}
 
 export interface OutlineSource {
   id: string
@@ -103,6 +109,8 @@ export interface ExportConfig {
 
 export interface ExportLifecycleContext {
   conversationId: string
+  /** 当前选择的内容栏目；未传入时沿用对话导出。 */
+  sourceId?: string
   format: ExportFormat
   includeThoughts: boolean
   packaging: ExportPackaging
@@ -456,13 +464,21 @@ export abstract class SiteAdapter {
   /** 返回适配器/站点包标识符（用于能力、行为与更新身份） */
   abstract getSiteId(): string
 
-  /** 返回当前站点实例的数据分区键；内置站点保持与 siteId 相同。 */
+  /** 返回当前站点实例的数据分区键；单 host 内置站点与 siteId 相同，多 host 站点按 origin 分区。 */
   getSiteInstanceKey(): string {
     const origin = typeof window !== "undefined" ? window.location.origin : undefined
     return createSiteInstanceKey(this.getSiteId(), origin)
   }
 
-  /** 当前实例是否能安全接管旧版仅按 siteId 保存的数据。 */
+  /**
+   * 站点设置的存储键。设置按站点共享、不按域名隔离：多 host 内置站点
+   * （kimi/doubao/zai）沿用裸 siteId，其余站点与数据分区键一致。
+   */
+  getSiteSettingsKey(): string {
+    return isMultiHostBuiltinSite(this.getSiteId()) ? this.getSiteId() : this.getSiteInstanceKey()
+  }
+
+  /** 当前实例是否能安全接管旧版仅按 siteId 保存的数据；多 host 内置站点不接管。 */
   canClaimLegacySiteData(): boolean {
     return this.getSiteInstanceKey() === this.getSiteId()
   }
@@ -476,8 +492,21 @@ export abstract class SiteAdapter {
   /** 返回输入框选择器列表 */
   abstract getTextareaSelectors(): string[]
 
-  /** 向输入框插入内容 */
-  abstract insertPrompt(content: string): boolean
+  /**
+   * 向输入框插入内容。
+   * 允许异步实现：框架编辑器（如 Lexical）按自身模型异步调和 DOM，
+   * 需要等待提交完成才能校验插入结果。
+   */
+  abstract insertPrompt(content: string): boolean | Promise<boolean>
+
+  /** 只插入模式不暴露自动发送、链式发送或队列入口。 */
+  supportsPromptSubmit(): boolean {
+    return true
+  }
+
+  getEnhancementMode(): "full" | "minimal" {
+    return this.getSiteTraits().minimalEnhancements ? "minimal" : "full"
+  }
 
   /**
    * 站点特定公式源码提取扩展点。
@@ -543,6 +572,14 @@ export abstract class SiteAdapter {
     return Boolean(DOMToolkit.query(selector, { shadow: this.usesShadowDOM(), useCache: false }))
   }
 
+  /**
+   * 是否为还没有真实消息的新对话落地页。落地页的欢迎/推荐内容可能命中对话选择器，
+   * 大纲、页内收藏和导出都按"没有对话"处理；URL 不跳转的临时对话发消息后不再算落地页。
+   */
+  isNewConversationLanding(): boolean {
+    return this.isNewConversation() && !this.hasUserMessagesInDom()
+  }
+
   /** 检测是否为分享页面（只读） */
   isSharePage(): boolean {
     // 大多数站点的分享链接格式：/share/{id}
@@ -583,15 +620,6 @@ export abstract class SiteAdapter {
     return []
   }
 
-  /**
-   * 删除同步范围：返回 null 表示当前对话列表即完整集合（默认）；
-   * 返回函数时，只有判定为 true 的已存对话参与删除同步。
-   * 用于同站点存在多个互不相交对话列表的场景（如 Gemini 的 /app 侧边栏与 Spark 任务列表）。
-   */
-  getConversationDeletionScope(): ((conv: ConversationInfo) => boolean) | null {
-    return null
-  }
-
   /** 获取已加载的对话数量，用于判断滚动加载是否稳定 */
   protected getLoadedConversationCount(): number {
     return this.getConversationList().length
@@ -619,7 +647,7 @@ export abstract class SiteAdapter {
 
   /**
    * 对话观察器绑定的根节点。默认复用侧边栏滚动容器；
-   * 若对话列表位于会随 SPA 路由销毁重建的容器内（如 Gemini Spark 的 task-list），
+   * 若对话列表位于会随 SPA 路由销毁重建的容器内，
    * 应覆盖此方法返回更稳定的节点，返回 null 时调用方回退到 document 根。
    */
   getConversationObserverContainer(): Element | null {
@@ -629,6 +657,15 @@ export abstract class SiteAdapter {
   /** 获取对话观察器配置 */
   getConversationObserverConfig(): ConversationObserverConfig | null {
     return null
+  }
+
+  /**
+   * 订阅对话列表数据源更新：侧边栏 DOM 拿不到对话 ID、列表改由接口快照提供的站点，
+   * 在快照更新后回调，由 ConversationManager 增量同步进 store。返回取消订阅函数；
+   * 默认没有这类数据源，不会回调。
+   */
+  onConversationListChange(_callback: () => void): () => void {
+    return () => {}
   }
 
   /**
@@ -861,6 +898,21 @@ export abstract class SiteAdapter {
     return this.getFeatureCapabilities().has(capability)
   }
 
+  getFeatureCapabilityPolicy(): "strict" | "legacy" {
+    return !isBuiltinSiteId(this.getSiteId()) || this.getSiteTraits().strictCapabilities
+      ? "strict"
+      : "legacy"
+  }
+
+  /**
+   * 快捷键是否按能力表过滤。仅显式开启 strictCapabilities 的内置站点启用；
+   * 社区 SitePack 的面板入口已按能力过滤，但快捷键维持既有全量注册行为，
+   * 避免能力声明不全的包静默丢失可用快捷键。
+   */
+  enforcesCapabilityShortcuts(): boolean {
+    return isBuiltinSiteId(this.getSiteId()) && this.getSiteTraits().strictCapabilities === true
+  }
+
   // ==================== 页面宽度控制 ====================
 
   /** 返回需要加宽的 CSS 选择器列表 */
@@ -963,8 +1015,8 @@ export abstract class SiteAdapter {
     return element.offsetParent !== null
   }
 
-  /** 清空输入框内容 */
-  clearTextarea(): void {
+  /** 清空输入框；异步实现返回校验结果，既有同步实现保持 void 契约。 */
+  clearTextarea(): void | Promise<boolean> {
     if (this.textarea) {
       if (
         this.textarea instanceof HTMLInputElement ||
@@ -1027,6 +1079,13 @@ export abstract class SiteAdapter {
   }
 
   /**
+   * 程序化去顶部之前的站点级准备钩子（默认无需处理）。
+   * 豆包等站点在「用户尚未真实滚动」时保持吸底/初始定位，会把程序化跳顶
+   * 拉回底部；子类可在此补一个合成手势（如 wheel）让站点解除该状态。
+   */
+  prepareScrollToTop(_container: HTMLElement): Promise<void> | void {}
+
+  /**
    * 站点静态结构/加载特征声明（`*-config.ts` 的 `traits` 字段；站点包为
    * `manifest.traits`）。新增特征优先扩展 SiteTraits，不再新增布尔方法。
    */
@@ -1048,13 +1107,15 @@ export abstract class SiteAdapter {
 
   /**
    * 本次导出能否跳过 DOM 历史预加载（滚顶等收敛）。
-   * 静态能力在 config `traits.apiFirstExport` 声明；运行时才可判定的站点
+   * 接口或正文快照导出在 config `traits.apiFirstExport` / `traits.domSnapshotExport`
+   * 声明；运行时才可判定的站点
    * （如 ChatGPT 仅新版会话页可走接口导出）覆写本方法收窄。
    * 跳过后接口路径失败回退 DOM 采集时，导出流程会补做预加载再重试一次。
    * 缺省 false：维持导出前滚顶预加载的保守行为。
    */
   canSkipExportHistoryPreload(): boolean {
-    return this.getSiteTraits().apiFirstExport ?? false
+    const traits = this.getSiteTraits()
+    return Boolean(traits.apiFirstExport || traits.domSnapshotExport)
   }
 
   /** 获取当前视口中可见的锚点元素信息 */
@@ -1507,6 +1568,10 @@ export abstract class SiteAdapter {
     return this.extractOutline(6, true, false).filter((item) => item.element?.isConnected)
   }
 
+  supportsOutlineBookmarks(): boolean {
+    return true
+  }
+
   /**
    * 根据标题级别和文本查找元素（支持 Shadow DOM 穿透）
    * 用于大纲跳转时元素失效后的重新查找
@@ -1610,6 +1675,15 @@ export abstract class SiteAdapter {
     return this.getScrollContainer()
   }
 
+  /** 返回当前文档的导航上下文；null 保持既有对话历史导航。 */
+  getOutlineNavigationContext(_sourceId = "conversation"): OutlineNavigationContext | null {
+    return null
+  }
+
+  getOutlineContentId(sourceId: string): string {
+    return sourceId
+  }
+
   scrollToOutlineSourceTarget(element: HTMLElement, sourceId = "conversation"): void {
     void sourceId
     this.scrollToOutlineTarget(element)
@@ -1618,6 +1692,15 @@ export abstract class SiteAdapter {
   /** 获取导出配置 */
   getExportConfig(): ExportConfig | null {
     return null
+  }
+
+  getExportTitle(_sourceId = "conversation"): string | null {
+    return null
+  }
+
+  /** 当前栏目导出前的内容检查；默认沿用各站点已有的导出流程。 */
+  hasExportContent(_sourceId = "conversation"): boolean {
+    return true
   }
 
   /**
@@ -1685,6 +1768,41 @@ export abstract class SiteAdapter {
     _context: ExportLifecycleContext,
     _state: unknown,
   ): Promise<void> {}
+
+  /**
+   * 是否支持按会话 ID 通过站点接口导出：导出对话列表里的非当前对话时，
+   * 无需先打开该对话。静态功能开关，支持的站点同时实现
+   * fetchConversationExportMessagesById。默认 false：先打开对话再走 DOM 导出。
+   */
+  supportsExportByConversationId(): boolean {
+    return false
+  }
+
+  /**
+   * 按会话 ID 通过站点接口拉取导出消息（collector 非空时把附件登记进去，用于 ZIP 打包）。
+   *
+   * 目标对话可能不是当前页面显示的对话：实现只能走接口，不得读取当前页面的
+   * DOM、URL 或 getSessionId()；接口不可用或无法证明历史完整时返回 null，由调用方
+   * 决定如何降级。绝不能回落到 DOM 采集，否则会把当前页内容当成目标对话导出。
+   */
+  protected async fetchConversationExportMessagesById(
+    _context: ExportLifecycleContext,
+    _collector?: ExportAssetCollector,
+  ): Promise<ExportMessage[] | null> {
+    return null
+  }
+
+  /** 按会话 ID 通过接口导出（见 supportsExportByConversationId）；失败返回 null。 */
+  async exportConversationById(context: ExportLifecycleContext): Promise<ExportBundle | null> {
+    const collector =
+      context.format === "markdown" && context.packaging === "zip"
+        ? createExportAssetCollector()
+        : undefined
+    const messages = await this.fetchConversationExportMessagesById(context, collector)
+    if (!messages?.length) return null
+
+    return { messages, assets: collector?.assets }
+  }
 
   /**
    * 导出采集完整性报告（虚拟滚动站点可选实现）。

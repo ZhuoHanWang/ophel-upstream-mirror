@@ -15,18 +15,25 @@ import { SettingsIcon } from "~components/icons/SettingsIcon"
 import { StarIcon } from "~components/icons/StarIcon"
 import { TimeIcon } from "~components/icons/TimeIcon"
 import { Tooltip } from "~components/ui/Tooltip"
-import { ABOUT_SPONSOR_SETTING_ID, NAV_IDS } from "~constants"
+import {
+  ABOUT_SPONSOR_SETTING_ID,
+  NAV_IDS,
+  SITE_PACKS_TAB_IDS,
+  sitePackInstalledSettingId,
+} from "~constants"
 import type { SupportedAiPlatform } from "~constants/defaults"
+import { isBuiltinSiteId } from "~constants/defaults"
 import {
   buildQuickAccessSites,
   hostOf,
+  moveQuickAccessItem,
+  orderByQuickAccessOrder,
   resolveQuickAccessUrl,
   resolveSiteEntryUrl,
   type QuickAccessSite,
 } from "~core/quick-access-sites"
 import { createRuntimePackManager } from "~core/pack-manager-runtime"
 import {
-  isQuickAccessTileDisabled,
   resolvePopupSiteToggleTarget,
   resolveSiteEffectiveState,
   type SiteEffectiveStatus,
@@ -37,7 +44,7 @@ import { platform } from "~platform"
 import { useSettingsStore } from "~stores/settings-store"
 import { GITHUB_REPO_URL, getDonateChannels } from "~utils/donate-channels"
 import { getStoreInfo } from "~utils/getStoreInfo"
-import { getCurrentLang, setLanguage, t } from "~utils/i18n"
+import { getCurrentLang, initI18n, setLanguage, t } from "~utils/i18n"
 import { MSG_START_NEW_CONVERSATION } from "~utils/messaging"
 import { version } from "../package.json"
 
@@ -63,18 +70,25 @@ interface SiteInfo {
 const QUICK_ACCESS_LAST_URLS_KEY = "popupQuickAccessLastEntryUrls"
 /** 设置未 hydration 时的稳定空引用，避免每次渲染生成新数组击穿 useMemo */
 const NO_DISABLED_SITES: readonly string[] = []
+const NO_QUICK_ACCESS_ORDER: readonly string[] = []
 
 function IndexPopup() {
   const supportedPlatforms = useSupportedAiPlatforms()
-  const quickAccessSites = useMemo(
-    () => buildQuickAccessSites(supportedPlatforms),
-    [supportedPlatforms],
-  )
   const [activeTabUrl, setActiveTabUrl] = useState("")
   const settings = useSettingsStore((state) => state.settings)
   const settingsHydrated = useSettingsStore((state) => state._hasHydrated)
   const setSettings = useSettingsStore((state) => state.setSettings)
   const disabledSites = settings?.disabledSites ?? NO_DISABLED_SITES
+  const quickAccessOrder = settings?.quickAccessOrder ?? NO_QUICK_ACCESS_ORDER
+
+  // 快速访问网格：停用的内置站点不再占位显示（重新启用的入口保留在
+  // 当前站点卡片与适配中心），其余按用户自定义顺序排列
+  const quickAccessSites = useMemo(() => {
+    const visible = buildQuickAccessSites(supportedPlatforms).filter(
+      (site) => !(isBuiltinSiteId(site.platform.id) && disabledSites.includes(site.platform.id)),
+    )
+    return orderByQuickAccessOrder(visible, quickAccessOrder, (site) => site.platform.id)
+  }, [supportedPlatforms, disabledSites, quickAccessOrder])
 
   // 站点有效状态：内置停用后由 SitePack 接管时仍视为激活
   const effectiveState = useMemo(
@@ -120,11 +134,14 @@ function IndexPopup() {
     [effectiveState, disabledPackPlatform],
   )
 
+  // 开关目标是已停用适配包时，站点名展示该包（开关旁的名字始终与作用对象一致）
+  const displayPlatform = useMemo(
+    () => (toggleTarget?.kind === "pack" ? toggleTarget.platform : effectiveState.platform),
+    [toggleTarget, effectiveState],
+  )
+
   const currentSite = useMemo((): SiteInfo | null => {
     if (!activeTabUrl) return null
-    // 开关目标是已停用适配包时，站点名展示该包（开关旁的名字始终与作用对象一致）
-    const displayPlatform =
-      toggleTarget?.kind === "pack" ? toggleTarget.platform : effectiveState.platform
     if (displayPlatform) {
       const status =
         toggleTarget?.kind === "pack" && !toggleTarget.enabled ? "disabled" : effectiveState.status
@@ -140,7 +157,19 @@ function IndexPopup() {
     } catch {
       return { name: t("popupCurrentSite"), url: "", status: "unsupported" }
     }
-  }, [activeTabUrl, effectiveState, toggleTarget])
+  }, [activeTabUrl, displayPlatform, effectiveState, toggleTarget])
+
+  // 当前标签页实际域名：多入口平台在站点卡片上展示并支持切换
+  const currentTabHost = useMemo(() => {
+    if (!activeTabUrl) return ""
+    try {
+      return new URL(activeTabUrl).hostname
+    } catch {
+      return ""
+    }
+  }, [activeTabUrl])
+  const siteEntryUrls = displayPlatform?.entryUrls ?? []
+  const currentSiteMenuKey = displayPlatform ? `current-site:${displayPlatform.id}` : null
 
   const isCurrentSiteDisabled = currentSite?.status === "disabled"
   const canToggleCurrentSite = toggleTarget !== null
@@ -149,6 +178,12 @@ function IndexPopup() {
   const [entryMenuSiteKey, setEntryMenuSiteKey] = useState<string | null>(null)
   const [entryMenuDropUp, setEntryMenuDropUp] = useState(false)
   const entryMenuRef = useRef<HTMLDivElement>(null)
+  // 磁贴拖拽排序：拖动中的磁贴与落点提示（目标磁贴 + 插入到其前/后）
+  const [draggedSiteKey, setDraggedSiteKey] = useState<string | null>(null)
+  const [siteDropTarget, setSiteDropTarget] = useState<{
+    key: string
+    position: "before" | "after"
+  } | null>(null)
   const [toastVisible, setToastVisible] = useState(false)
   const [toastMessage, setToastMessage] = useState("")
   const [languageReady, setLanguageReady] = useState(false)
@@ -164,7 +199,8 @@ function IndexPopup() {
         console.error("Failed to load language setting:", e)
         setLanguage("auto")
       }
-      setLanguageReady(true)
+      // 等语言资源加载完成后再放行首帧渲染，避免非英语用户看到英文闪帧
+      void initI18n().then(() => setLanguageReady(true))
     })
 
     // Load recent prompts from storage
@@ -304,9 +340,10 @@ function IndexPopup() {
     }
   }
 
-  const openOptionsPage = (page?: string, settingId?: string) => {
+  const openOptionsPage = (page?: string, settingId?: string, subTab?: string) => {
     const params = new URLSearchParams()
     if (page) params.set("page", page)
+    if (subTab) params.set("subTab", subTab)
     if (settingId) params.set("settingId", settingId)
     const query = params.toString()
     // Use tabs.create as fallback for popup context
@@ -340,7 +377,17 @@ function IndexPopup() {
   const openQuickAccessSite = (site: QuickAccessSite) => {
     const url = resolveQuickAccessUrl(site, lastEntryUrls)
     if (!url) {
-      openOptionsPage("sitePacks")
+      // 未绑定域名的适配包：直接定位到适配中心「已安装」里对应的包卡片
+      const packId = site.platform.id.startsWith("pack:") ? site.platform.id.slice(5) : null
+      if (packId) {
+        openOptionsPage(
+          NAV_IDS.SITE_PACKS,
+          sitePackInstalledSettingId(packId),
+          SITE_PACKS_TAB_IDS.INSTALLED,
+        )
+      } else {
+        openOptionsPage(NAV_IDS.SITE_PACKS)
+      }
       return
     }
     // 单入口平台的打开目标可由 urls[0] 推导，无需落盘
@@ -353,6 +400,65 @@ function IndexPopup() {
   const openQuickAccessEntry = (site: QuickAccessSite, url: string) => {
     rememberEntryUrl(site.platform.id, url)
     openUrl(url)
+  }
+
+  // 网格是横向流式布局，按指针位于目标磁贴左/右半区判断插入位置
+  const getTileDropPosition = (e: React.DragEvent): "before" | "after" => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    return e.clientX < rect.left + rect.width / 2 ? "before" : "after"
+  }
+
+  const clearSiteDrag = () => {
+    setDraggedSiteKey(null)
+    setSiteDropTarget(null)
+  }
+
+  const handleSiteDragStart = (e: React.DragEvent, site: QuickAccessSite) => {
+    // 从入口切换按钮/菜单上发起的拖拽无效，保留其点击行为
+    if ((e.target as HTMLElement).closest(".popup-site-entry-switch, .popup-site-entry-menu")) {
+      e.preventDefault()
+      return
+    }
+    e.dataTransfer.effectAllowed = "move"
+    // 必须写入 dataTransfer：部分站点在冒泡阶段检测空 dataTransfer 并取消拖拽，
+    // Firefox 也要求非空才能发起拖拽（与 usePromptDragSort 同一约束）
+    e.dataTransfer.setData("text/plain", site.key)
+    setDraggedSiteKey(site.key)
+  }
+
+  const handleSiteDragOver = (e: React.DragEvent, site: QuickAccessSite) => {
+    // 只接受网格内发起的排序拖拽；外部拖入的文字/链接不成为合法落点，
+    // 否则 drop 时会把目录顺序误写成自定义排序
+    if (!draggedSiteKey) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = "move"
+    if (draggedSiteKey === site.key) {
+      if (siteDropTarget) setSiteDropTarget(null)
+      return
+    }
+    const position = getTileDropPosition(e)
+    if (siteDropTarget?.key !== site.key || siteDropTarget.position !== position) {
+      setSiteDropTarget({ key: site.key, position })
+    }
+  }
+
+  const handleSiteDrop = (e: React.DragEvent, site: QuickAccessSite) => {
+    e.preventDefault()
+    if (!draggedSiteKey || draggedSiteKey === site.key || !settings) {
+      clearSiteDrag()
+      return
+    }
+    // 在完整平台目录上计算落点，网格里未显示的停用站点槽位保持不动
+    const next = moveQuickAccessItem({
+      catalogIds: supportedPlatforms.map((p) => p.id),
+      order: settings.quickAccessOrder ?? [],
+      visibleIds: quickAccessSites.map((s) => s.platform.id),
+      draggedId: draggedSiteKey,
+      targetId: site.platform.id,
+      position: getTileDropPosition(e),
+    })
+    setSettings({ quickAccessOrder: next })
+    clearSiteDrag()
   }
 
   const quickAccessTooltip = (site: QuickAccessSite): string => {
@@ -372,6 +478,14 @@ function IndexPopup() {
       await chrome.tabs.create({ url, active: true })
     }
     window.close()
+  }
+
+  // 切换当前站点的入口域名：导航当前标签页，并同步记住为快捷访问默认入口
+  const switchCurrentSiteEntry = (url: string) => {
+    if (displayPlatform && siteEntryUrls.length > 1) {
+      rememberEntryUrl(displayPlatform.id, url)
+    }
+    void openUrlInCurrentTab(url)
   }
 
   const startNewChatInCurrentSite = async () => {
@@ -437,7 +551,55 @@ function IndexPopup() {
             {currentSite?.name !== t("popupCurrentSite") && (
               <div className="popup-site-label">{t("popupCurrentSite")}</div>
             )}
-            <div className="popup-site-name">{currentSite?.name || "..."}</div>
+            <div className="popup-site-name-row">
+              <div className="popup-site-name">{currentSite?.name || "..."}</div>
+              {displayPlatform && currentTabHost && (
+                <div className="popup-site-entry-anchor">
+                  {siteEntryUrls.length > 1 ? (
+                    <Tooltip content={t("popupSwitchSiteEntry")} placement="top">
+                      <button
+                        className="popup-site-entry-pill switchable"
+                        aria-label={t("popupSwitchSiteEntry")}
+                        aria-haspopup="menu"
+                        aria-expanded={entryMenuSiteKey === currentSiteMenuKey}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setEntryMenuSiteKey(
+                            entryMenuSiteKey === currentSiteMenuKey ? null : currentSiteMenuKey,
+                          )
+                        }}>
+                        <span className="popup-site-entry-host">{currentTabHost}</span>
+                        <ChevronDownIcon size={10} />
+                      </button>
+                    </Tooltip>
+                  ) : (
+                    <span className="popup-site-entry-pill">
+                      <span className="popup-site-entry-host">{currentTabHost}</span>
+                    </span>
+                  )}
+                  {entryMenuSiteKey === currentSiteMenuKey && (
+                    <div
+                      ref={entryMenuRef}
+                      className={`popup-site-entry-menu${entryMenuDropUp ? " drop-up" : ""}`}
+                      role="menu"
+                      onClick={(e) => e.stopPropagation()}>
+                      {siteEntryUrls.map((url) => {
+                        const host = hostOf(url)
+                        return (
+                          <button
+                            key={url}
+                            className={`popup-site-entry-item${host === currentTabHost ? " active" : ""}`}
+                            role="menuitem"
+                            onClick={() => switchCurrentSiteEntry(url)}>
+                            {host}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
           {currentSite && (
             <div className="popup-site-status-right">
@@ -464,7 +626,7 @@ function IndexPopup() {
           )}
         </div>
 
-        {/* Quick Actions or Site Links */}
+        {/* 当前站点操作（新对话 / 重新启用）；非支持站点无操作区 */}
         {currentSite && currentSite.status !== "unsupported" ? (
           isCurrentSiteDisabled ? (
             <div className="popup-disabled-state">
@@ -480,33 +642,32 @@ function IndexPopup() {
               </button>
             </div>
           )
-        ) : (
-          <>
+        ) : null}
+
+        {/* 快速访问：所有场景常驻，作为跨站点启动器；全部停用时隐藏整区 */}
+        {quickAccessSites.length > 0 && (
+          <div>
             <div className="popup-section-title">{t("popupQuickAccess")}</div>
             <div className="popup-sites-grid">
               {quickAccessSites.map((site) => {
                 const resolvedUrl = resolveQuickAccessUrl(site, lastEntryUrls)
-                // 停用的内置站点：保留导航能力，弱化展示并标注状态
-                const tileDisabled = isQuickAccessTileDisabled(site.platform, disabledSites)
-                const subtitle = tileDisabled
-                  ? t("popupSiteDisabled")
-                  : site.urls.length === 0
-                    ? t("popupSitePackUnbound")
-                    : site.urls.length > 1 && resolvedUrl
-                      ? hostOf(resolvedUrl)
-                      : null
                 return (
-                  <div className="popup-site-tile" key={site.key}>
+                  <div
+                    className={`popup-site-tile${draggedSiteKey === site.key ? " is-dragging" : ""}${
+                      siteDropTarget?.key === site.key ? ` drop-${siteDropTarget.position}` : ""
+                    }`}
+                    key={site.key}
+                    draggable
+                    onDragStart={(e) => handleSiteDragStart(e, site)}
+                    onDragOver={(e) => handleSiteDragOver(e, site)}
+                    onDrop={(e) => handleSiteDrop(e, site)}
+                    onDragEnd={clearSiteDrag}>
                     <Tooltip
-                      content={
-                        tileDisabled
-                          ? `${site.platform.name} · ${t("popupSiteTileDisabledTooltip")}`
-                          : quickAccessTooltip(site)
-                      }
+                      content={quickAccessTooltip(site)}
                       triggerStyle={{ width: "100%", display: "flex" }}
                       triggerClassName="popup-tooltip-trigger">
                       <button
-                        className={`popup-site-link${site.urls.length === 0 ? " unbound" : ""}${tileDisabled ? " site-disabled" : ""}`}
+                        className={`popup-site-link${site.urls.length === 0 ? " unbound" : ""}`}
                         onClick={() => openQuickAccessSite(site)}>
                         <PlatformIcon
                           platform={site.platform}
@@ -515,7 +676,6 @@ function IndexPopup() {
                           fallbackClassName="popup-site-emoji"
                         />
                         <span className="popup-site-title">{site.platform.name}</span>
-                        {subtitle && <span className="popup-site-subtitle">{subtitle}</span>}
                       </button>
                     </Tooltip>
                     {site.urls.length > 1 && (
@@ -559,7 +719,7 @@ function IndexPopup() {
                 )
               })}
             </div>
-          </>
+          </div>
         )}
 
         {/* Recent Prompts */}
@@ -590,7 +750,7 @@ function IndexPopup() {
       <div className="popup-footer">
         <span className="popup-version">v{version}</span>
         <div className="popup-footer-actions">
-          <Tooltip content={t("rateAndReview")}>
+          <Tooltip content={t("rateAndReviewAction")}>
             <button
               className="popup-action-pill review-btn icon-only"
               onClick={() => openUrl(storeInfo.url)}>

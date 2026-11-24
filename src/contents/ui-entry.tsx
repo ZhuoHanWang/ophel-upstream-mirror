@@ -8,14 +8,21 @@ import React from "react"
 import { getAdapter, getEffectiveAdapter, registryReady } from "~adapters"
 import type { SiteAdapter } from "~adapters/base"
 import { App } from "~components/App"
-import { startPageUrlChangeBroadcaster } from "~core/modules-init"
+import { startPageUrlChangeBroadcaster } from "~core/page-url-change-broadcaster"
+// 面板内导出会话（conversationManager.exportConversation 在本上下文执行）
+// 的 HTML 格式会把公式渲染为 MathML，需显式引入完成 katex 渲染器注册；
+// 样式提供者只有 main 的用户消息渲染使用，本入口不引入
+import "~platform/katex-render"
 import { useSettingsStore } from "~stores/settings-store"
 import { applyOphelPlatformFontClass } from "~utils/font"
+import { initI18n } from "~utils/i18n"
+import { matchesHiddenPath } from "~utils/hidden-paths"
 import { EVENT_PAGE_URL_CHANGE } from "~utils/messaging"
 
 export const config: PlasmoCSConfig = {
   matches: [
     "https://gemini.google.com/*",
+    "https://notebook.google.com/*",
     "https://business.gemini.google/*",
     "https://aistudio.google.com/*",
     "https://grok.com/*",
@@ -23,6 +30,7 @@ export const config: PlasmoCSConfig = {
     "https://chatgpt.com/*",
     "https://claude.ai/*",
     "https://www.doubao.com/*",
+    "https://www.dola.com/*",
     "https://ima.qq.com/*",
     "https://chat.deepseek.com/*",
     "https://www.kimi.com/*",
@@ -33,6 +41,8 @@ export const config: PlasmoCSConfig = {
     "https://qianwen.com/*",
     "https://yuanbao.tencent.com/*",
     "https://chat.z.ai/*",
+    "https://zchat.z.ai/*",
+    "https://www.zchat.z.ai/*",
   ],
 }
 
@@ -146,14 +156,22 @@ export const mountShadowHost: PlasmoMountShadowHost = ({
 const PlasmoApp = () => {
   const [isRegistryReady, setIsRegistryReady] = React.useState(false)
   const [adapter, setAdapter] = React.useState<SiteAdapter | null>(() => getAdapter())
+  // SPA 路由切换后重算路径：同站内导航不会改变适配器实例，需要独立的状态驱动重渲染
+  const [pathname, setPathname] = React.useState(() => window.location.pathname)
   const settingsHydrated = useSettingsStore((state) => state._hasHydrated)
   const disabledSites = useSettingsStore((state) => state.settings.disabledSites)
+  const hiddenPaths = useSettingsStore((state) => state.settings.hiddenPaths)
   // 内置适配器被停用时跳过，允许已安装的 SitePack 接管同站点
   const effectiveAdapter = adapter && settingsHydrated ? getEffectiveAdapter(disabledSites) : null
+  // 当前页面命中该站点的隐藏规则时不挂载 UI；离开这些页面会自动恢复
+  const isPageHidden = effectiveAdapter
+    ? matchesHiddenPath(hiddenPaths[effectiveAdapter.getSiteSettingsKey()], pathname)
+    : false
 
   React.useEffect(() => {
     let mounted = true
-    void registryReady()
+    // 语言资源与适配器注册表并行加载，两者就绪后才允许首帧渲染
+    void Promise.all([registryReady(), initI18n()])
       .then(() => {
         if (mounted) {
           setIsRegistryReady(true)
@@ -172,6 +190,7 @@ const PlasmoApp = () => {
     const stopBroadcaster = startPageUrlChangeBroadcaster()
 
     const handleUrlChange = () => {
+      setPathname(window.location.pathname)
       const nextAdapter = getAdapter()
       setAdapter((prev) => (prev === nextAdapter ? prev : nextAdapter))
     }
@@ -188,7 +207,7 @@ const PlasmoApp = () => {
   }, [])
 
   // 设置 hydration 完成前不渲染，避免停用站点上面板闪现
-  if (!isRegistryReady || !settingsHydrated || !effectiveAdapter) return null
+  if (!isRegistryReady || !settingsHydrated || !effectiveAdapter || isPageHidden) return null
   return <App key={effectiveAdapter.getSiteInstanceKey()} adapter={effectiveAdapter} />
 }
 

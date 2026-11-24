@@ -2,6 +2,7 @@ import { LAYOUT_CONFIG, isBuiltinSiteId } from "~constants"
 import { normalizeShortcutsSettings } from "~constants/shortcuts"
 import { DEFAULT_QUICK_BUTTONS_SETTINGS, DEFAULT_SETTINGS } from "~constants/default-settings"
 import type {
+  HiddenPathRule,
   PageWidthConfig,
   PanelAvoidanceSettings,
   QuickButtonConfig,
@@ -18,9 +19,15 @@ type LegacyQuickButtonsSettings = {
   }
 }
 
+// 已下线的 Gemini Enterprise 策略重试设置，归一化时从旧数据中剔除
+type RemovedGeminiEnterpriseSettings = {
+  geminiEnterprise?: unknown
+}
+
 export type SettingsInput = Omit<Partial<Settings>, "quickButtons"> & {
   quickButtons?: Partial<Settings["quickButtons"]>
-} & LegacyQuickButtonsSettings
+} & LegacyQuickButtonsSettings &
+  RemovedGeminiEnterpriseSettings
 
 // 停用列表只保留合法的内置站点 ID，过滤掉脏数据与已下线的站点
 const normalizeDisabledSites = (value: SettingsInput["disabledSites"]): string[] => {
@@ -28,6 +35,37 @@ const normalizeDisabledSites = (value: SettingsInput["disabledSites"]): string[]
   return [
     ...new Set(value.filter((id): id is string => typeof id === "string" && isBuiltinSiteId(id))),
   ]
+}
+
+// 快速访问排序只归一化为去重后的字符串数组；平台目录是动态的（适配包可装可卸），
+// 失效 ID 不在这里剔除，由渲染处按当前目录过滤，避免卸载再装回后丢失排位
+const normalizeQuickAccessOrder = (value: SettingsInput["quickAccessOrder"]): string[] => {
+  if (!Array.isArray(value)) return []
+  return [...new Set(value.filter((id): id is string => typeof id === "string"))]
+}
+
+// 隐藏页面规则归一化：丢弃结构不合法的规则，同站点内去重，没有规则的站点条目不保留
+const normalizeHiddenPaths = (value: SettingsInput["hiddenPaths"]): Settings["hiddenPaths"] => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {}
+
+  const result: Settings["hiddenPaths"] = {}
+  for (const [siteKey, rawRules] of Object.entries(value)) {
+    if (!Array.isArray(rawRules)) continue
+
+    const rules: HiddenPathRule[] = []
+    for (const raw of rawRules as unknown[]) {
+      if (!raw || typeof raw !== "object") continue
+      const { pattern, regex } = raw as Partial<HiddenPathRule>
+      if (typeof pattern !== "string" || !pattern.trim()) continue
+
+      const rule = { pattern: pattern.trim(), regex: regex === true }
+      if (!rules.some((item) => item.pattern === rule.pattern && item.regex === rule.regex)) {
+        rules.push(rule)
+      }
+    }
+    if (rules.length > 0) result[siteKey] = rules
+  }
+  return result
 }
 
 // 功能 Tab 排序归一化：过滤废弃项（如历史 settings）与脏数据，去重并补齐缺失的功能项，避免 Tab 丢失或排序错位
@@ -176,6 +214,7 @@ export const migrateLegacySiteSettings = (
     siteInstanceKey,
   )
   const modelLock = migrateSiteRecordKey(settings.modelLock, legacySiteId, siteInstanceKey)
+  const hiddenPaths = migrateSiteRecordKey(settings.hiddenPaths, legacySiteId, siteInstanceKey)
   const changed =
     themeSites.changed ||
     pageWidth.changed ||
@@ -184,7 +223,8 @@ export const migrateLegacySiteSettings = (
     cleanMode.changed ||
     panelAvoidance.changed ||
     autoHideInput.changed ||
-    modelLock.changed
+    modelLock.changed ||
+    hiddenPaths.changed
 
   if (!changed) return settings
 
@@ -204,6 +244,7 @@ export const migrateLegacySiteSettings = (
       autoHideInput: autoHideInput.record,
     },
     modelLock: modelLock.record ?? settings.modelLock,
+    hiddenPaths: hiddenPaths.record ?? settings.hiddenPaths,
   })
 }
 
@@ -383,6 +424,7 @@ export const normalizeSettings = (settings: SettingsInput): Settings => {
     quickButtonsOpacity: _legacyQuickButtonsOpacity,
     toolsMenu: _legacyToolsMenu,
     floatingToolbar: _legacyFloatingToolbar,
+    geminiEnterprise: _removedGeminiEnterprise,
     quickButtons: _quickButtons,
     ...rest
   } = settings
@@ -391,6 +433,8 @@ export const normalizeSettings = (settings: SettingsInput): Settings => {
     ...DEFAULT_SETTINGS,
     ...rest,
     disabledSites: normalizeDisabledSites(settings.disabledSites),
+    quickAccessOrder: normalizeQuickAccessOrder(settings.quickAccessOrder),
+    hiddenPaths: normalizeHiddenPaths(settings.hiddenPaths),
     remoteConfig: {
       ...DEFAULT_SETTINGS.remoteConfig,
       ...settings.remoteConfig,
@@ -465,14 +509,6 @@ export const normalizeSettings = (settings: SettingsInput): Settings => {
       ...settings.readingHistory,
     },
     export: normalizeExportSettings(settings.export),
-    geminiEnterprise: {
-      ...DEFAULT_SETTINGS.geminiEnterprise,
-      ...settings.geminiEnterprise,
-      policyRetry: {
-        ...DEFAULT_SETTINGS.geminiEnterprise?.policyRetry,
-        ...settings.geminiEnterprise?.policyRetry,
-      },
-    },
     webdav: {
       ...DEFAULT_SETTINGS.webdav,
       ...settings.webdav,

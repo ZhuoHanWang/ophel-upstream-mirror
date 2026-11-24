@@ -130,6 +130,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1;
+  min-width: 0;
 }
 
 .popup-site-label {
@@ -145,15 +147,15 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 180px;
 }
 
 .popup-status-badge {
   font-size: 11px;
-  padding: 4px 10px;
+  padding: 1px 8px;
   border-radius: 20px;
   font-weight: 600;
   letter-spacing: 0.5px;
+  line-height: 1.2;
   text-align: center;
   white-space: nowrap;
 }
@@ -179,8 +181,76 @@ body {
 
 .popup-site-status-right {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* 站点名行：名称与入口域名同行展示 */
+.popup-site-name-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.popup-site-name-row .popup-site-name {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+/* 当前站点入口域名：单入口静态展示，多入口为文字式切换器 */
+.popup-site-entry-anchor {
+  position: relative;
+  display: flex;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.popup-site-entry-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 200px;
+  padding: 1px 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--popup-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+button.popup-site-entry-pill {
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease;
+}
+
+button.popup-site-entry-pill:hover,
+button.popup-site-entry-pill[aria-expanded="true"] {
+  color: var(--popup-accent);
+  background: var(--popup-border);
+}
+
+button.popup-site-entry-pill:focus-visible {
+  outline: 2px solid var(--popup-accent);
+  outline-offset: 1px;
+}
+
+.popup-site-entry-pill svg {
+  flex-shrink: 0;
+  opacity: 0.6;
+}
+
+.popup-site-entry-host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 当前站点启停开关 */
@@ -496,17 +566,6 @@ body {
   text-overflow: ellipsis;
 }
 
-.popup-site-subtitle {
-  width: 100%;
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 10px;
-  font-weight: 400;
-  color: var(--popup-text-secondary);
-}
-
 .popup-site-link.unbound {
   border-style: dashed;
   border-color: var(--popup-border);
@@ -518,26 +577,11 @@ body {
   opacity: 0.5;
 }
 
-/* 停用站点的格子：弱化展示但保留导航能力 */
-.popup-site-link.site-disabled .popup-site-icon,
-.popup-site-link.site-disabled .popup-site-emoji {
-  opacity: 0.55;
-  filter: grayscale(0.6);
-}
-
 @media (prefers-color-scheme: dark) {
   /* 纯黑透明底的站点 logo（如 ChatGPT）在深色模式下反白 */
   .platform-icon-dark-invert {
     filter: invert(1);
   }
-
-  .popup-site-link.site-disabled .platform-icon-dark-invert {
-    filter: grayscale(0.6) invert(1);
-  }
-}
-
-.popup-site-link.site-disabled .popup-site-subtitle {
-  color: var(--popup-text-secondary);
 }
 
 /* Grid tile wrapper: anchors the entry switch button and entry menu */
@@ -545,6 +589,44 @@ body {
   position: relative;
   display: flex;
   width: 100%;
+  cursor: grab;
+  transition: opacity 0.15s ease;
+}
+
+/* 拖拽排序：拖动中的磁贴弱化，落点磁贴用插入侧的指示条提示 */
+.popup-site-tile.is-dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+
+/* 落点反馈与选项页可排序列表同一语言：虚线框 + 指示条（网格为横向布局，指示条竖向） */
+.popup-site-tile.drop-before .popup-site-link,
+.popup-site-tile.drop-after .popup-site-link {
+  outline: 2px dashed color-mix(in srgb, var(--popup-accent) 70%, transparent);
+  outline-offset: -3px;
+}
+
+.popup-site-tile.drop-before::before,
+.popup-site-tile.drop-after::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 5px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--popup-accent);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--popup-accent) 30%, transparent);
+  pointer-events: none;
+  transform: translateY(-50%);
+  z-index: 3;
+}
+
+.popup-site-tile.drop-before::before {
+  left: -5px;
+}
+
+.popup-site-tile.drop-after::after {
+  right: -5px;
 }
 
 .popup-site-entry-switch {

@@ -37,7 +37,7 @@
       "login": "tjsky",
       "name": "去年夏天",
       "avatar_url": "https://avatars.githubusercontent.com/u/7272911?v=4",
-      "profile": "https://www.tjsky.net/",
+      "profile": "https://github.com/tjsky",
       "contributions": ["code"]
     },
     {
@@ -137,6 +137,13 @@
       "avatar_url": "https://avatars.githubusercontent.com/u/116626041?v=4",
       "profile": "https://github.com/Piracola",
       "contributions": ["code"]
+    },
+    {
+      "login": "Silvertraces",
+      "name": "Silvertraces",
+      "avatar_url": "https://avatars.githubusercontent.com/u/75523019?v=4",
+      "profile": "https://github.com/Silvertraces",
+      "contributions": ["ideas"]
     }
   ],
   "contributorsPerLine": 8,

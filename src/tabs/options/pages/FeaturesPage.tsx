@@ -3,21 +3,30 @@
  * 包含：标签页、提醒、内容处理、大纲、对话、模型锁定、阅读历史
  * 使用顶部 Tab 切换
  */
-import React, { useCallback, useEffect, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useState } from "react"
+import { createPortal } from "react-dom"
 
 import { FeaturesIcon } from "~components/icons"
-import { Button, NumberInput, PlaceholderInput, SelectDropdown } from "~components/ui"
-import { FEATURES_TAB_IDS, NOTIFICATION_SOUND_PRESETS } from "~constants"
+import { Button, NumberInput, PlaceholderInput, SelectDropdown, Slider } from "~components/ui"
+import { resolveTooltipPortalContainer } from "~components/ui/Tooltip"
+import { FEATURES_TAB_IDS, NAV_IDS, NOTIFICATION_SOUND_PRESETS } from "~constants"
+import {
+  DEFAULT_KEYBINDINGS,
+  getShortcutParts,
+  isMacOS,
+  SHORTCUT_ACTIONS,
+} from "~constants/shortcuts"
 import { useSupportedAiPlatforms } from "~hooks/useSupportedAiPlatforms"
 import { platform } from "~platform"
 import { useSettingsStore } from "~stores/settings-store"
 import { t } from "~utils/i18n"
 import { MSG_CHECK_PERMISSIONS, MSG_REQUEST_PERMISSIONS, sendToBackground } from "~utils/messaging"
-import type {
-  ExportFormatSetting,
-  ExportPackaging,
-  ExportStyle,
-  FormulaCopyFormat,
+import {
+  DEFAULT_SETTINGS,
+  type ExportFormatSetting,
+  type ExportPackaging,
+  type ExportStyle,
+  type FormulaCopyFormat,
 } from "~utils/storage"
 import {
   aggregateUsageEvents,
@@ -30,7 +39,14 @@ import {
 } from "~utils/usage-monitor-storage"
 import { showToast, showToastThrottled } from "~utils/toast"
 
-import { PageTitle, SettingCard, SettingRow, TabGroup, ToggleRow } from "../components"
+import {
+  PageTitle,
+  SettingCard,
+  SettingCardAdvanced,
+  SettingRow,
+  TabGroup,
+  ToggleRow,
+} from "../components"
 
 interface FeaturesPageProps {
   siteId: string
@@ -97,6 +113,9 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
   const [loading, setLoading] = useState(true)
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
   const scrollRef = React.useRef<HTMLDivElement | null>(null)
+  const wrapRef = React.useRef<HTMLDivElement | null>(null)
+  const svgRef = React.useRef<SVGSVGElement | null>(null)
+  const [portalContainer, setPortalContainer] = useState<Element | DocumentFragment | null>(null)
 
   const siteOptions = React.useMemo(
     () => [
@@ -143,8 +162,24 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
     return () => window.cancelAnimationFrame(rafId)
   }, [granularity, buckets.length])
 
+  useEffect(() => {
+    if (wrapRef.current) {
+      setPortalContainer(resolveTooltipPortalContainer(wrapRef.current))
+    }
+  }, [])
+
+  // tooltip 用 fixed 定位渲染在文档流外，滚动时锚点会失效，直接隐藏
+  useEffect(() => {
+    if (hoveredIndex === null) return
+    const hideOnScroll = () => setHoveredIndex(null)
+    window.addEventListener("scroll", hideOnScroll, true)
+    return () => window.removeEventListener("scroll", hideOnScroll, true)
+  }, [hoveredIndex])
+
   const values = buckets.map((bucket) => getUsageMetricValue(bucket, metric))
-  const maxValue = Math.max(1, ...values)
+  // maxValue 用于摘要展示；scaleMaxValue 只避免全零数据时除以零，不对外显示
+  const maxValue = values.length > 0 ? Math.max(...values) : 0
+  const scaleMaxValue = Math.max(1, maxValue)
   const latestValue = values[values.length - 1] ?? 0
   const metricLabel =
     metric === "requestTokens"
@@ -174,7 +209,7 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
   const points = buckets.map((bucket, index) => {
     const x = padding.left + stepX * index
     const value = getUsageMetricValue(bucket, metric)
-    const ratio = value / maxValue
+    const ratio = value / scaleMaxValue
     const y = padding.top + innerHeight - ratio * innerHeight
     return { x, y, value, label: bucket.label }
   })
@@ -230,16 +265,25 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
   }
 
   const tooltipWidth = 220
-  const viewportWidth = scrollRef.current?.clientWidth || chartWidth
-  const scrollOffset = scrollRef.current?.scrollLeft || 0
-  const tooltipLeft =
-    hoveredPoint && viewportWidth > tooltipWidth
-      ? Math.min(
-          viewportWidth - tooltipWidth - 8,
-          Math.max(8, hoveredPoint.x - scrollOffset - tooltipWidth / 2),
-        )
-      : 8
-  const tooltipTop = hoveredPoint && hoveredPoint.y > 110 ? Math.max(8, hoveredPoint.y - 94) : 8
+  // 数据点的视口坐标：svg 用 viewBox 渲染，需按实际渲染尺寸换算
+  const hoveredAnchor = (() => {
+    if (!hoveredPoint || !svgRef.current) return null
+    const rect = svgRef.current.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return null
+    const scaleX = rect.width / chartWidth
+    const scaleY = rect.height / chartHeight
+    return {
+      x: rect.left + hoveredPoint.x * scaleX,
+      y: rect.top + hoveredPoint.y * scaleY,
+    }
+  })()
+  const tooltipLeft = hoveredAnchor
+    ? Math.min(
+        Math.max(hoveredAnchor.x, 8 + tooltipWidth / 2),
+        window.innerWidth - 8 - tooltipWidth / 2,
+      )
+    : 0
+  const tooltipAbove = hoveredAnchor ? hoveredAnchor.y > window.innerHeight / 2 : false
   const chartColors = {
     grid: "var(--gh-border, #e5e7eb)",
     area: "var(--gh-user-query-bg, rgba(66, 133, 244, 0.08))",
@@ -288,21 +332,20 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
             <span style={{ fontSize: "12px", color: "var(--gh-text-secondary, #6b7280)" }}>
               {t("usageMonitorChartSiteLabel")}
             </span>
-            <select
-              className="settings-select"
-              value={selectedSiteId}
-              onChange={(e) => setSelectedSiteId(e.target.value)}
-              style={{ minWidth: "170px" }}>
-              {siteOptions.map((site) => (
-                <option key={site.id} value={site.id}>
-                  {site.label}
-                </option>
-              ))}
-            </select>
+            <div className="settings-usage-site-select">
+              <SelectDropdown
+                className="settings-select-dropdown"
+                buttonClassName="settings-select"
+                options={siteOptions.map((site) => ({ value: site.id, label: site.label }))}
+                value={selectedSiteId}
+                ariaLabel={t("usageMonitorChartSiteLabel")}
+                onChange={setSelectedSiteId}
+              />
+            </div>
           </div>
         </div>
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-start" }}>
-          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+          <div className="settings-segmented">
             {(
               [
                 ["hour", t("usageMonitorChartHour")],
@@ -310,33 +353,39 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
                 ["month", t("usageMonitorChartMonth")],
               ] as Array<[UsageHistoryGranularity, string]>
             ).map(([value, label]) => (
-              <Button
+              <button
+                type="button"
                 key={value}
-                size="sm"
-                variant={granularity === value ? "primary" : "secondary"}
+                className="settings-segmented-item"
+                aria-pressed={granularity === value}
                 onClick={() => setGranularity(value)}>
                 {label}
-              </Button>
+              </button>
             ))}
           </div>
-          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-            {(
-              [
-                ["count", t("usageMonitorChartMetricCount")],
-                ["requestTokens", t("usageMonitorChartMetricRequest")],
-                ["roundTripTokens", t("usageMonitorChartMetricRoundTrip")],
-                ["loadedConversationTokens", t("usageMonitorChartMetricConversation")],
-                ["loadedOutputTokens", t("usageMonitorChartMetricOutput")],
-              ] as Array<[UsageHistoryMetric, string]>
-            ).map(([value, label]) => (
-              <Button
-                key={value}
-                size="sm"
-                variant={metric === value ? "primary" : "secondary"}
-                onClick={() => setMetric(value)}>
-                {label}
-              </Button>
-            ))}
+          {/* 指标项较多，窄窗口下允许横向滚动而不是折行 */}
+          <div style={{ maxWidth: "100%", overflowX: "auto", scrollbarWidth: "none" }}>
+            <div className="settings-segmented">
+              {(
+                [
+                  ["count", t("usageMonitorChartMetricCount")],
+                  ["requestTokens", t("usageMonitorChartMetricRequest")],
+                  ["roundTripTokens", t("usageMonitorChartMetricRoundTrip")],
+                  ["loadedConversationTokens", t("usageMonitorChartMetricConversation")],
+                  ["loadedOutputTokens", t("usageMonitorChartMetricOutput")],
+                ] as Array<[UsageHistoryMetric, string]>
+              ).map(([value, label]) => (
+                <button
+                  type="button"
+                  key={value}
+                  className="settings-segmented-item"
+                  aria-pressed={metric === value}
+                  title={value === "roundTripTokens" ? t("usageMonitorRoundTripDesc") : undefined}
+                  onClick={() => setMetric(value)}>
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </div>
@@ -358,21 +407,18 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
           <strong style={{ color: "var(--gh-text, #374151)" }}>{selectedSiteLabel}</strong>
         </div>
         <div style={{ fontSize: "12px", color: "var(--gh-text-secondary, #6b7280)" }}>
-          <span>MAX: </span>
+          <span>{t("usageMonitorChartMax")}: </span>
           <strong style={{ color: "var(--gh-text, #374151)" }}>{maxValue}</strong>
-        </div>
-        <div style={{ fontSize: "12px", color: "var(--gh-text-secondary, #6b7280)" }}>
-          <span>{t("usageMonitorChartScrollHint")}</span>
         </div>
       </div>
 
       <div
+        ref={wrapRef}
         style={{
           position: "relative",
           marginTop: "4px",
         }}
         onMouseLeave={() => setHoveredIndex(null)}>
-        {/* tooltip 提升到滚动容器外层渲染，避免被横向滚动区域裁切。 */}
         <div
           ref={scrollRef}
           style={{
@@ -386,6 +432,7 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
           }}>
           <div style={{ width: `${chartWidth}px`, minWidth: "100%", position: "relative" }}>
             <svg
+              ref={svgRef}
               viewBox={`0 0 ${chartWidth} ${chartHeight}`}
               style={{ width: "100%", height: "220px", display: "block" }}>
               {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
@@ -499,72 +546,87 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
           )}
         </div>
 
-        {hoveredBucket && hoveredPoint && (
-          <div
-            style={{
-              position: "absolute",
-              left: `${tooltipLeft}px`,
-              top: `${tooltipTop}px`,
-              width: `${tooltipWidth}px`,
-              borderRadius: "10px",
-              padding: "10px 12px",
-              background: chartColors.cardBg,
-              color: chartColors.text,
-              border: `1px solid ${chartColors.activeBorder}`,
-              boxShadow: chartColors.shadow,
-              pointerEvents: "none",
-              zIndex: 5,
-            }}>
-            <div style={{ fontSize: "12px", fontWeight: 700, marginBottom: "8px" }}>
-              {formatBucketTime(hoveredBucket)}
-            </div>
-            {hoveredDelta !== null && (
-              <div
-                style={{
-                  fontSize: "11px",
-                  marginBottom: "8px",
-                  color: "var(--gh-text-secondary, #6b7280)",
-                }}>
-                {metricLabel}: {hoveredMetricValue}
-                {" · "}
-                {hoveredDelta >= 0 ? "+" : ""}
-                {hoveredDelta} {t("usageMonitorChartDelta")}
-              </div>
-            )}
+        {/* tooltip 用 portal + fixed 渲染到文档流外，避免撑开设置弹窗的滚动区域 */}
+        {hoveredBucket &&
+          hoveredAnchor &&
+          portalContainer &&
+          createPortal(
             <div
               style={{
-                display: "grid",
-                gridTemplateColumns: "1fr auto",
-                gap: "6px 10px",
-                fontSize: "12px",
+                position: "fixed",
+                left: `${tooltipLeft}px`,
+                top: `${hoveredAnchor.y}px`,
+                transform: tooltipAbove
+                  ? "translate(-50%, calc(-100% - 10px))"
+                  : "translate(-50%, 10px)",
+                width: `${tooltipWidth}px`,
+                borderRadius: "10px",
+                padding: "10px 12px",
+                background: chartColors.cardBg,
+                color: chartColors.text,
+                border: `1px solid ${chartColors.activeBorder}`,
+                boxShadow: chartColors.shadow,
+                pointerEvents: "none",
+                // 与共享 Tooltip 一致，用最大层级逃出设置弹窗的堆叠上下文
+                zIndex: 2147483647,
               }}>
-              <span style={{ color: chartColors.axis }}>{t("usageMonitorChartMetricCount")}</span>
-              <strong>{hoveredBucket.count}</strong>
-              <span style={{ color: chartColors.axis }}>{t("usageMonitorChartMetricRequest")}</span>
-              <strong>{hoveredBucket.requestTokens}</strong>
-              <span style={{ color: chartColors.axis }}>
-                {t("usageMonitorChartMetricRoundTrip")}
-              </span>
-              <strong>{hoveredBucket.roundTripTokens}</strong>
-              <span style={{ color: chartColors.axis }}>
-                {t("usageMonitorChartMetricConversation")}
-              </span>
-              <strong>{hoveredBucket.loadedConversationTokens}</strong>
-              <span style={{ color: chartColors.axis }}>{t("usageMonitorChartMetricOutput")}</span>
-              <strong>{hoveredBucket.loadedOutputTokens}</strong>
-              <span style={{ color: chartColors.axis }}>
-                {t("usageMonitorChartMaxConversation")}
-              </span>
-              <strong>{hoveredBucket.maxLoadedConversationTokens}</strong>
-              <span style={{ color: chartColors.axis }}>{t("usageMonitorChartMaxRequest")}</span>
-              <strong>{hoveredBucket.maxRequestTokens}</strong>
-              <span style={{ color: chartColors.axis }}>{t("usageMonitorChartMaxRoundTrip")}</span>
-              <strong>{hoveredBucket.maxRoundTripTokens}</strong>
-              <span style={{ color: chartColors.axis }}>{t("usageMonitorChartMaxOutput")}</span>
-              <strong>{hoveredBucket.maxLoadedOutputTokens}</strong>
-            </div>
-          </div>
-        )}
+              <div style={{ fontSize: "12px", fontWeight: 700, marginBottom: "8px" }}>
+                {formatBucketTime(hoveredBucket)}
+              </div>
+              {/* 差值为 0 时不展示，避免零数据下满屏 "+0 较上一时段" */}
+              {hoveredDelta !== null && hoveredDelta !== 0 && (
+                <div
+                  style={{
+                    fontSize: "11px",
+                    marginBottom: "8px",
+                    color: "var(--gh-text-secondary, #6b7280)",
+                  }}>
+                  {metricLabel}: {hoveredMetricValue}
+                  {" · "}
+                  {hoveredDelta >= 0 ? "+" : ""}
+                  {hoveredDelta} {t("usageMonitorChartDelta")}
+                </div>
+              )}
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr auto",
+                  gap: "6px 10px",
+                  fontSize: "12px",
+                }}>
+                {/* 零值指标不展示，避免 9 行全零的信息噪音；全零时只保留次数行 */}
+                {(() => {
+                  const rows: Array<[string, number]> = [
+                    [t("usageMonitorChartMetricCount"), hoveredBucket.count],
+                    [t("usageMonitorChartMetricRequest"), hoveredBucket.requestTokens],
+                    [t("usageMonitorChartMetricRoundTrip"), hoveredBucket.roundTripTokens],
+                    [
+                      t("usageMonitorChartMetricConversation"),
+                      hoveredBucket.loadedConversationTokens,
+                    ],
+                    [t("usageMonitorChartMetricOutput"), hoveredBucket.loadedOutputTokens],
+                    [
+                      t("usageMonitorChartMaxConversation"),
+                      hoveredBucket.maxLoadedConversationTokens,
+                    ],
+                    [t("usageMonitorChartMaxRequest"), hoveredBucket.maxRequestTokens],
+                    [t("usageMonitorChartMaxRoundTrip"), hoveredBucket.maxRoundTripTokens],
+                    [t("usageMonitorChartMaxOutput"), hoveredBucket.maxLoadedOutputTokens],
+                  ]
+                  const nonZeroRows = rows.filter(([, value]) => value > 0)
+                  return (nonZeroRows.length > 0 ? nonZeroRows : [rows[0]]).map(
+                    ([label, value]) => (
+                      <React.Fragment key={label}>
+                        <span style={{ color: chartColors.axis }}>{label}</span>
+                        <strong>{value}</strong>
+                      </React.Fragment>
+                    ),
+                  )
+                })()}
+              </div>
+            </div>,
+            portalContainer,
+          )}
       </div>
     </div>
   )
@@ -577,6 +639,7 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
     { id: FEATURES_TAB_IDS.PROMPTS, label: t("tabPrompts") },
     { id: FEATURES_TAB_IDS.TAB_SETTINGS, label: t("tabSettingsTab") },
     { id: FEATURES_TAB_IDS.REMINDER, label: t("reminderTab") },
+    { id: FEATURES_TAB_IDS.GLOBAL_SEARCH, label: t("navGlobalSearch") },
     { id: FEATURES_TAB_IDS.CONTENT, label: t("navContent") },
     { id: FEATURES_TAB_IDS.READING_HISTORY, label: t("readingHistoryTitle") },
   ]
@@ -585,6 +648,58 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(false)
   const previewAudioRef = React.useRef<HTMLAudioElement | null>(null)
   const { settings, updateDeepSetting, updateNestedSetting } = useSettingsStore()
+
+  // 全局搜索 tab：当前键位展示与快捷键跳转
+  const globalSearchEnabled =
+    settings?.globalSearch?.enabled ?? DEFAULT_SETTINGS.globalSearch.enabled
+  const doubleShiftToSearch =
+    settings?.globalSearch?.doubleShift ?? DEFAULT_SETTINGS.globalSearch.doubleShift
+  const enableFuzzySearch = settings?.globalSearch?.enableFuzzySearch ?? false
+  const promptEnterBehavior = settings?.globalSearch?.promptEnterBehavior || "smart"
+  const userGlobalSearchBinding =
+    settings?.shortcuts?.keybindings?.[SHORTCUT_ACTIONS.OPEN_GLOBAL_SEARCH]
+  const globalSearchBinding =
+    userGlobalSearchBinding === null
+      ? null
+      : userGlobalSearchBinding || DEFAULT_KEYBINDINGS[SHORTCUT_ACTIONS.OPEN_GLOBAL_SEARCH]
+  const isMacLike = isMacOS()
+  const globalSearchShortcutParts = useMemo(
+    () => (globalSearchBinding ? getShortcutParts(globalSearchBinding, isMacLike) : []),
+    [globalSearchBinding, isMacLike],
+  )
+
+  // 描述里内嵌当前实际生效的快捷键，键位被改绑后文案不会过期；
+  // 用户已移除绑定时没有按键可交还，退回到不提快捷键的版本
+  const globalSearchEnabledDesc = useMemo<React.ReactNode>(() => {
+    if (globalSearchShortcutParts.length === 0) {
+      return t("globalSearchEnabledDescNoShortcut")
+    }
+
+    const [before, after = ""] = t("globalSearchEnabledDesc").split("{shortcut}")
+    return (
+      <>
+        {before}
+        {globalSearchShortcutParts.map((part, index) => (
+          <React.Fragment key={index}>
+            {index > 0 && !isMacLike && <span className="settings-kbd-separator">+</span>}
+            <kbd className="settings-kbd">{part}</kbd>
+          </React.Fragment>
+        ))}
+        {after}
+      </>
+    )
+  }, [globalSearchShortcutParts, isMacLike])
+
+  const handleNavigateToGlobalSearchShortcut = () => {
+    window.dispatchEvent(
+      new CustomEvent("ophel:navigateSettingsPage", {
+        detail: {
+          page: NAV_IDS.SHORTCUTS,
+          settingId: `shortcut-binding-${SHORTCUT_ACTIONS.OPEN_GLOBAL_SEARCH}`,
+        },
+      }),
+    )
+  }
 
   const clearPreviewAudioHandlers = useCallback(() => {
     if (!previewAudioRef.current) return
@@ -648,7 +763,11 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
   const showPrerequisiteToast = (label: string) =>
     showToastThrottled(prerequisiteToastTemplate.replace("{setting}", label), 2000, {}, 1500, label)
   const autoRenameLabel = t("autoRenameTabLabel")
-  const showNotificationLabel = t("showNotificationLabel")
+  const supportsSystemNotifications = platform.hasCapability("notifications")
+  const supportsWindowFocus = platform.hasCapability("windowFocus")
+  const showNotificationLabel = t(
+    supportsSystemNotifications ? "showNotificationLabel" : "completionReminderLabel",
+  )
   const showStatusLabel = t("showStatusLabel")
   const privacyModeLabel = t("privacyModeLabel")
   const readingHistoryLabel = t("readingHistoryPersistenceLabel")
@@ -695,6 +814,14 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
   const hasMultipleNotificationSoundPresets = NOTIFICATION_SOUND_PRESETS.length > 1
   const formatSecondsOptionLabel = (value: number) => t("secondsValueLabel", { val: String(value) })
   const formatRepeatCountOptionLabel = (value: number) => `${value}x`
+  // 数值类设置的下拉选项：SelectDropdown 的值是字符串，提交时再转回数字
+  const toNumberOptions = (values: readonly number[], formatLabel: (value: number) => string) =>
+    values.map((value) => ({ value: String(value), label: formatLabel(value) }))
+  const bookmarkModeOptions = [
+    { value: "always", label: t("inlineBookmarkModeAlways") },
+    { value: "hover", label: t("inlineBookmarkModeHover") },
+    { value: "hidden", label: t("inlineBookmarkModeHidden") },
+  ]
   const previewSoundButtonLabel = t("notificationSoundPreviewButtonLabel")
   const playNotificationSoundPreview = (presetId?: string) => {
     const targetPresetId =
@@ -738,15 +865,17 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
   const notificationSettingsCard = (
     <SettingCard title={t("notificationSettings")} settingId="notification-settings-card">
       <ToggleRow
-        label={t("showNotificationLabel")}
-        description={t("showNotificationDesc")}
+        label={showNotificationLabel}
+        description={t(
+          supportsSystemNotifications ? "showNotificationDesc" : "completionReminderSoundOnlyDesc",
+        )}
         settingId="tab-show-notification"
         checked={settings.tab?.showNotification ?? false}
         onChange={async () => {
           const checked = settings.tab?.showNotification
           if (!checked) {
-            // 油猴脚本环境：直接启用（不需要检查权限，GM_notification 已通过 @grant 声明）
-            if (!platform.hasCapability("permissions")) {
+            // 油猴无需扩展授权；不支持系统通知的目标仍可启用声音提醒。
+            if (!supportsSystemNotifications || !platform.hasCapability("permissions")) {
               updateNestedSetting("tab", "showNotification", true)
               return
             }
@@ -798,23 +927,22 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
           settingId="tab-notification-sound-preset"
           disabled={!settings.tab?.showNotification || !settings.tab?.notificationSound}
           onDisabledClick={() => showPrerequisiteToast(showNotificationLabel)}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <select
-              className="settings-select"
+          <div className="settings-inline-controls">
+            <SelectDropdown
+              className="settings-select-dropdown"
+              buttonClassName="settings-select"
+              options={NOTIFICATION_SOUND_PRESETS.map((preset) => ({
+                value: preset.id,
+                label: t(preset.labelKey),
+              }))}
               value={settings.tab?.notificationSoundPreset || NOTIFICATION_SOUND_PRESETS[0].id}
-              onChange={(e) => {
-                const nextPresetId = e.target.value
+              ariaLabel={t("notificationSoundPresetLabel")}
+              disabled={!settings.tab?.showNotification || !settings.tab?.notificationSound}
+              onChange={(nextPresetId) => {
                 updateNestedSetting("tab", "notificationSoundPreset", nextPresetId)
                 playNotificationSoundPreview(nextPresetId)
               }}
-              disabled={!settings.tab?.showNotification || !settings.tab?.notificationSound}
-              style={{ flex: 1 }}>
-              {NOTIFICATION_SOUND_PRESETS.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {t(preset.labelKey)}
-                </option>
-              ))}
-            </select>
+            />
             <Button
               type="button"
               variant={isPreviewPlaying ? "primary" : "secondary"}
@@ -833,107 +961,81 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
         settingId="tab-notification-volume"
         disabled={!settings.tab?.showNotification || !settings.tab?.notificationSound}
         onDisabledClick={() => showPrerequisiteToast(showNotificationLabel)}>
-        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <input
-            type="range"
-            min="0.1"
-            max="1.0"
-            step="0.1"
-            value={settings.tab?.notificationVolume || 0.5}
-            onChange={(e) =>
-              updateNestedSetting("tab", "notificationVolume", parseFloat(e.target.value))
-            }
+        <Slider
+          value={settings.tab?.notificationVolume || 0.5}
+          onChange={(value) => updateNestedSetting("tab", "notificationVolume", value)}
+          min={0.1}
+          max={1}
+          step={0.1}
+          defaultValue={0.5}
+          disabled={!settings.tab?.showNotification || !settings.tab?.notificationSound}
+          formatValue={(value) => `${Math.round(value * 100)}%`}
+          ariaLabel={t("notificationVolumeLabel")}
+        />
+      </SettingRow>
+
+      <SettingCardAdvanced>
+        <SettingRow
+          label={t("notificationRepeatCountLabel")}
+          settingId="tab-notification-repeat-count"
+          disabled={!settings.tab?.showNotification || !settings.tab?.notificationSound}
+          onDisabledClick={() => showPrerequisiteToast(showNotificationLabel)}>
+          <SelectDropdown
+            className="settings-select-dropdown"
+            buttonClassName="settings-select"
+            options={toNumberOptions([1, 2, 3, 5], formatRepeatCountOptionLabel)}
+            value={String(settings.tab?.notificationRepeatCount ?? 1)}
+            ariaLabel={t("notificationRepeatCountLabel")}
             disabled={!settings.tab?.showNotification || !settings.tab?.notificationSound}
-            style={{ width: "100px" }}
+            onChange={(value) =>
+              updateNestedSetting("tab", "notificationRepeatCount", Number(value))
+            }
           />
-          <span style={{ fontSize: "12px", minWidth: "36px" }}>
-            {Math.round((settings.tab?.notificationVolume || 0.5) * 100)}%
-          </span>
-        </div>
-      </SettingRow>
+        </SettingRow>
 
-      <SettingRow
-        label={t("notificationRepeatCountLabel")}
-        settingId="tab-notification-repeat-count"
-        disabled={!settings.tab?.showNotification || !settings.tab?.notificationSound}
-        onDisabledClick={() => showPrerequisiteToast(showNotificationLabel)}>
-        <select
-          className="settings-select"
-          value={settings.tab?.notificationRepeatCount ?? 1}
-          onChange={(e) =>
-            updateNestedSetting("tab", "notificationRepeatCount", parseInt(e.target.value))
+        <SettingRow
+          label={t("notificationRepeatIntervalLabel")}
+          settingId="tab-notification-repeat-interval"
+          disabled={!settings.tab?.showNotification || !settings.tab?.notificationSound}
+          onDisabledClick={() => showPrerequisiteToast(showNotificationLabel)}>
+          <SelectDropdown
+            className="settings-select-dropdown"
+            buttonClassName="settings-select"
+            options={toNumberOptions([1, 2, 3, 5, 10], formatSecondsOptionLabel)}
+            value={String(settings.tab?.notificationRepeatInterval ?? 3)}
+            ariaLabel={t("notificationRepeatIntervalLabel")}
+            disabled={!settings.tab?.showNotification || !settings.tab?.notificationSound}
+            onChange={(value) =>
+              updateNestedSetting("tab", "notificationRepeatInterval", Number(value))
+            }
+          />
+        </SettingRow>
+
+        <ToggleRow
+          label={t("notifyWhenFocusedLabel")}
+          description={t("notifyWhenFocusedDesc")}
+          settingId="tab-notify-when-focused"
+          checked={settings.tab?.notifyWhenFocused ?? false}
+          disabled={!settings.tab?.showNotification}
+          onDisabledClick={() => showPrerequisiteToast(showNotificationLabel)}
+          onChange={() =>
+            updateNestedSetting("tab", "notifyWhenFocused", !settings.tab?.notifyWhenFocused)
           }
-          disabled={!settings.tab?.showNotification || !settings.tab?.notificationSound}>
-          {[1, 2, 3, 5].map((value) => (
-            <option key={value} value={value}>
-              {formatRepeatCountOptionLabel(value)}
-            </option>
-          ))}
-        </select>
-      </SettingRow>
+        />
 
-      <SettingRow
-        label={t("notificationRepeatIntervalLabel")}
-        settingId="tab-notification-repeat-interval"
-        disabled={!settings.tab?.showNotification || !settings.tab?.notificationSound}
-        onDisabledClick={() => showPrerequisiteToast(showNotificationLabel)}>
-        <select
-          className="settings-select"
-          value={settings.tab?.notificationRepeatInterval ?? 3}
-          onChange={(e) =>
-            updateNestedSetting("tab", "notificationRepeatInterval", parseInt(e.target.value))
-          }
-          disabled={!settings.tab?.showNotification || !settings.tab?.notificationSound}>
-          {[1, 2, 3, 5, 10].map((value) => (
-            <option key={value} value={value}>
-              {formatSecondsOptionLabel(value)}
-            </option>
-          ))}
-        </select>
-      </SettingRow>
-
-      <ToggleRow
-        label={t("notifyWhenFocusedLabel")}
-        description={t("notifyWhenFocusedDesc")}
-        settingId="tab-notify-when-focused"
-        checked={settings.tab?.notifyWhenFocused ?? false}
-        disabled={!settings.tab?.showNotification}
-        onDisabledClick={() => showPrerequisiteToast(showNotificationLabel)}
-        onChange={() =>
-          updateNestedSetting("tab", "notifyWhenFocused", !settings.tab?.notifyWhenFocused)
-        }
-      />
-
-      <ToggleRow
-        label={t("autoFocusLabel")}
-        description={t("autoFocusDesc")}
-        settingId="tab-auto-focus"
-        checked={settings.tab?.autoFocus ?? false}
-        onChange={() => updateNestedSetting("tab", "autoFocus", !settings.tab?.autoFocus)}
-      />
+        <ToggleRow
+          label={t("autoFocusLabel")}
+          description={t(supportsWindowFocus ? "autoFocusDesc" : "autoFocusUnsupportedDesc")}
+          settingId="tab-auto-focus"
+          checked={supportsWindowFocus && (settings.tab?.autoFocus ?? false)}
+          disabled={!supportsWindowFocus}
+          onChange={() => updateNestedSetting("tab", "autoFocus", !settings.tab?.autoFocus)}
+        />
+      </SettingCardAdvanced>
     </SettingCard>
   )
   const usageMonitorCard = (
-    <SettingCard
-      title={t("usageMonitorSettingsTitle")}
-      description={t("usageMonitorSettingsDesc")}
-      settingId="usage-monitor-card">
-      <div
-        style={{
-          marginBottom: "12px",
-          padding: "10px 12px",
-          borderRadius: "10px",
-          border: "1px solid var(--gh-border, #e5e7eb)",
-          background: "var(--gh-bg-secondary, #f9fafb)",
-          color: "var(--gh-text-secondary, #6b7280)",
-          fontSize: "12px",
-          lineHeight: 1.6,
-        }}>
-        <div>{t("usageMonitorExplainLocalOnly")}</div>
-        <div>{t("usageMonitorExplainNoBackend")}</div>
-        <div>{t("usageMonitorExplainReset")}</div>
-      </div>
-
+    <SettingCard title={t("usageMonitorSettingsTitle")} settingId="usage-monitor-card">
       <ToggleRow
         label={t("usageMonitorEnabledLabel")}
         description={t("usageMonitorEnabledDesc")}
@@ -943,21 +1045,6 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
           updateNestedSetting("usageMonitor", "enabled", !(settings.usageMonitor?.enabled ?? false))
         }
       />
-
-      <div
-        style={{
-          marginTop: "-2px",
-          marginBottom: "12px",
-          padding: "10px 12px",
-          borderRadius: "10px",
-          border: "1px solid var(--gh-border-active, #6366f1)",
-          background: "var(--gh-user-query-bg, rgba(66, 133, 244, 0.08))",
-          color: "var(--gh-text, #374151)",
-          fontSize: "12px",
-          lineHeight: 1.55,
-        }}>
-        {t("usageMonitorExplainRender")}
-      </div>
 
       <SettingRow
         label={t("usageMonitorDailyLimitLabel")}
@@ -977,7 +1064,13 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
       </SettingRow>
 
       <ToggleRow
-        label={t("usageMonitorAutoResetLabel")}
+        label={
+          <span className="settings-row-label-with-badge">
+            <span>{t("usageMonitorAutoResetLabel")}</span>
+            <span className="settings-beta-badge">{t("betaBadge")}</span>
+          </span>
+        }
+        ariaLabel={t("usageMonitorAutoResetLabel")}
         description={t("usageMonitorAutoResetDesc")}
         settingId="usage-monitor-auto-reset"
         checked={settings.usageMonitor?.autoResetEnabled ?? false}
@@ -999,7 +1092,6 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
   return (
     <div>
       <PageTitle title={t("navFeatures")} Icon={FeaturesIcon} />
-      <p className="settings-page-desc">{t("featuresPageDesc")}</p>
 
       <TabGroup tabs={tabs} activeTab={activeTab} onTabChange={setActiveTab} />
 
@@ -1026,42 +1118,6 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
               onChange={() => updateNestedSetting("tab", "autoRename", !settings.tab?.autoRename)}
             />
 
-            <SettingRow
-              label={t("renameIntervalLabel")}
-              settingId="tab-rename-interval"
-              disabled={!settings.tab?.autoRename}
-              onDisabledClick={() => showPrerequisiteToast(autoRenameLabel)}>
-              <select
-                className="settings-select"
-                value={settings.tab?.renameInterval || 3}
-                onChange={(e) =>
-                  updateNestedSetting("tab", "renameInterval", parseInt(e.target.value))
-                }
-                disabled={!settings.tab?.autoRename}>
-                {[1, 3, 5, 10, 30, 60].map((v) => (
-                  <option key={v} value={v}>
-                    {formatSecondsOptionLabel(v)}
-                  </option>
-                ))}
-              </select>
-            </SettingRow>
-
-            <SettingRow
-              label={t("titleFormatLabel")}
-              description={t("titleFormatDesc")}
-              settingId="tab-title-format"
-              disabled={!settings.tab?.autoRename}
-              onDisabledClick={() => showPrerequisiteToast(autoRenameLabel)}>
-              <PlaceholderInput
-                value={settings.tab?.titleFormat ?? "{status}{title}"}
-                onChange={(val) => updateNestedSetting("tab", "titleFormat", val)}
-                placeholders={["{status}", "{title}", "{model}"]}
-                placeholder="{status}{title}"
-                disabled={!settings.tab?.autoRename}
-                style={{ width: "260px" }}
-              />
-            </SettingRow>
-
             <ToggleRow
               label={t("showStatusLabel")}
               description={t("showStatusDesc")}
@@ -1070,17 +1126,55 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
               onChange={() => updateNestedSetting("tab", "showStatus", !settings.tab?.showStatus)}
             />
 
-            <ToggleRow
-              label={t("hideStatusWhenReadLabel")}
-              description={t("hideStatusWhenReadDesc")}
-              settingId="tab-hide-status-when-read"
-              disabled={!settings.tab?.showStatus}
-              onDisabledClick={() => showPrerequisiteToast(showStatusLabel)}
-              checked={settings.tab?.hideStatusWhenRead ?? false}
-              onChange={() =>
-                updateNestedSetting("tab", "hideStatusWhenRead", !settings.tab?.hideStatusWhenRead)
-              }
-            />
+            <SettingCardAdvanced>
+              <SettingRow
+                label={t("renameIntervalLabel")}
+                settingId="tab-rename-interval"
+                disabled={!settings.tab?.autoRename}
+                onDisabledClick={() => showPrerequisiteToast(autoRenameLabel)}>
+                <SelectDropdown
+                  className="settings-select-dropdown"
+                  buttonClassName="settings-select"
+                  options={toNumberOptions([1, 3, 5, 10, 30, 60], formatSecondsOptionLabel)}
+                  value={String(settings.tab?.renameInterval || 3)}
+                  ariaLabel={t("renameIntervalLabel")}
+                  disabled={!settings.tab?.autoRename}
+                  onChange={(value) => updateNestedSetting("tab", "renameInterval", Number(value))}
+                />
+              </SettingRow>
+
+              <SettingRow
+                label={t("titleFormatLabel")}
+                description={t("titleFormatDesc")}
+                settingId="tab-title-format"
+                disabled={!settings.tab?.autoRename}
+                onDisabledClick={() => showPrerequisiteToast(autoRenameLabel)}>
+                <PlaceholderInput
+                  value={settings.tab?.titleFormat ?? "{status}{title}"}
+                  onChange={(val) => updateNestedSetting("tab", "titleFormat", val)}
+                  placeholders={["{status}", "{title}", "{model}"]}
+                  placeholder="{status}{title}"
+                  disabled={!settings.tab?.autoRename}
+                  style={{ width: "260px" }}
+                />
+              </SettingRow>
+
+              <ToggleRow
+                label={t("hideStatusWhenReadLabel")}
+                description={t("hideStatusWhenReadDesc")}
+                settingId="tab-hide-status-when-read"
+                disabled={!settings.tab?.showStatus}
+                onDisabledClick={() => showPrerequisiteToast(showStatusLabel)}
+                checked={settings.tab?.hideStatusWhenRead ?? false}
+                onChange={() =>
+                  updateNestedSetting(
+                    "tab",
+                    "hideStatusWhenRead",
+                    !settings.tab?.hideStatusWhenRead,
+                  )
+                }
+              />
+            </SettingCardAdvanced>
           </SettingCard>
 
           {/* 隐私模式卡片 */}
@@ -1123,39 +1217,7 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
       {/* ========== 大纲 Tab ========== */}
       {activeTab === FEATURES_TAB_IDS.OUTLINE && (
         <>
-          <SettingCard
-            title={t("outlineSettings")}
-            description={t("outlineSettingsDesc")}
-            settingId="outline-settings-card">
-            <ToggleRow
-              label={t("outlineAutoUpdateLabel")}
-              description={t("outlineAutoUpdateDesc")}
-              settingId="outline-auto-update"
-              checked={settings.features?.outline?.autoUpdate ?? true}
-              onChange={() =>
-                updateDeepSetting(
-                  "features",
-                  "outline",
-                  "autoUpdate",
-                  !settings.features?.outline?.autoUpdate,
-                )
-              }
-            />
-
-            <SettingRow
-              label={t("outlineUpdateIntervalLabel")}
-              description={t("outlineUpdateIntervalDesc")}
-              settingId="outline-update-interval">
-              <NumberInput
-                value={settings.features?.outline?.updateInterval ?? 2}
-                onChange={(val) => updateDeepSetting("features", "outline", "updateInterval", val)}
-                min={1}
-                max={60}
-                defaultValue={2}
-                style={{ width: "80px" }}
-              />
-            </SettingRow>
-
+          <SettingCard title={t("outlineSettings")} settingId="outline-settings-card">
             <SettingRow
               label={t("outlineFollowModeLabel")}
               description={
@@ -1166,84 +1228,117 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
                     : t("outlineFollowManualDesc")
               }
               settingId="outline-follow-mode">
-              <select
-                className="settings-select"
+              <SelectDropdown
+                className="settings-select-dropdown"
+                buttonClassName="settings-select"
+                options={[
+                  { value: "current", label: t("outlineFollowCurrent") },
+                  { value: "latest", label: t("outlineFollowLatest") },
+                  { value: "manual", label: t("outlineFollowManual") },
+                ]}
                 value={settings.features?.outline?.followMode || "current"}
-                onChange={(e) =>
+                ariaLabel={t("outlineFollowModeLabel")}
+                onChange={(value) =>
                   updateDeepSetting(
                     "features",
                     "outline",
                     "followMode",
-                    e.target.value as "current" | "latest" | "manual",
+                    value as "current" | "latest" | "manual",
                   )
-                }>
-                <option value="current">{t("outlineFollowCurrent")}</option>
-                <option value="latest">{t("outlineFollowLatest")}</option>
-                <option value="manual">{t("outlineFollowManual")}</option>
-              </select>
+                }
+              />
             </SettingRow>
 
-            <ToggleRow
-              label={t("outlineShowWordCountLabel")}
-              description={t("outlineShowWordCountDesc")}
-              settingId="outline-show-word-count"
-              checked={settings.features?.outline?.showWordCount ?? false}
-              onChange={() =>
-                updateDeepSetting(
-                  "features",
-                  "outline",
-                  "showWordCount",
-                  !settings.features?.outline?.showWordCount,
-                )
-              }
-            />
+            <SettingCardAdvanced>
+              <ToggleRow
+                label={t("outlineAutoUpdateLabel")}
+                description={t("outlineAutoUpdateDesc")}
+                settingId="outline-auto-update"
+                checked={settings.features?.outline?.autoUpdate ?? true}
+                onChange={() =>
+                  updateDeepSetting(
+                    "features",
+                    "outline",
+                    "autoUpdate",
+                    !settings.features?.outline?.autoUpdate,
+                  )
+                }
+              />
+
+              <SettingRow
+                label={t("outlineUpdateIntervalLabel")}
+                settingId="outline-update-interval">
+                <NumberInput
+                  value={settings.features?.outline?.updateInterval ?? 2}
+                  onChange={(val) =>
+                    updateDeepSetting("features", "outline", "updateInterval", val)
+                  }
+                  min={1}
+                  max={60}
+                  defaultValue={2}
+                  style={{ width: "80px" }}
+                />
+              </SettingRow>
+
+              <ToggleRow
+                label={t("outlineShowWordCountLabel")}
+                description={t("outlineShowWordCountDesc")}
+                settingId="outline-show-word-count"
+                checked={settings.features?.outline?.showWordCount ?? false}
+                onChange={() =>
+                  updateDeepSetting(
+                    "features",
+                    "outline",
+                    "showWordCount",
+                    !settings.features?.outline?.showWordCount,
+                  )
+                }
+              />
+            </SettingCardAdvanced>
           </SettingCard>
 
           {/* 收藏图标设置卡片 */}
-          <SettingCard
-            title={t("bookmarkSettings")}
-            description={t("bookmarkSettingsDesc")}
-            settingId="bookmark-settings-card">
+          <SettingCard title={t("bookmarkSettings")} settingId="bookmark-settings-card">
             <SettingRow
               label={t("inlineBookmarkModeLabel")}
               description={t("inlineBookmarkModeDesc")}
               settingId="outline-inline-bookmark-mode">
-              <select
-                className="settings-select"
+              <SelectDropdown
+                className="settings-select-dropdown"
+                buttonClassName="settings-select"
+                options={bookmarkModeOptions}
                 value={settings.features?.outline?.inlineBookmarkMode || "always"}
-                onChange={(e) =>
+                ariaLabel={t("inlineBookmarkModeLabel")}
+                onChange={(value) =>
                   updateDeepSetting(
                     "features",
                     "outline",
                     "inlineBookmarkMode",
-                    e.target.value as "always" | "hover" | "hidden",
+                    value as "always" | "hover" | "hidden",
                   )
-                }>
-                <option value="always">{t("inlineBookmarkModeAlways")}</option>
-                <option value="hover">{t("inlineBookmarkModeHover")}</option>
-                <option value="hidden">{t("inlineBookmarkModeHidden")}</option>
-              </select>
+                }
+              />
             </SettingRow>
 
             <SettingRow
               label={t("panelBookmarkModeLabel")}
               description={t("panelBookmarkModeDesc")}
               settingId="outline-panel-bookmark-mode">
-              <select
-                className="settings-select"
+              <SelectDropdown
+                className="settings-select-dropdown"
+                buttonClassName="settings-select"
+                options={bookmarkModeOptions}
                 value={settings.features?.outline?.panelBookmarkMode || "always"}
-                onChange={(e) =>
+                ariaLabel={t("panelBookmarkModeLabel")}
+                onChange={(value) =>
                   updateDeepSetting(
                     "features",
                     "outline",
                     "panelBookmarkMode",
-                    e.target.value as "always" | "hover" | "hidden",
+                    value as "always" | "hover" | "hidden",
                   )
-                }>
-                <option value="always">{t("inlineBookmarkModeAlways")}</option>
-                <option value="hover">{t("inlineBookmarkModeHover")}</option>
-                <option value="hidden">{t("inlineBookmarkModeHidden")}</option>
-              </select>
+                }
+              />
             </SettingRow>
           </SettingCard>
 
@@ -1331,93 +1426,93 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
               }
             />
 
-            <ToggleRow
-              label={t("exportShowIndexLabel")}
-              description={t("exportShowIndexDesc")}
-              settingId="export-show-index"
-              checked={settings.export?.exportShowIndex ?? false}
-              onChange={() =>
-                updateNestedSetting(
-                  "export",
-                  "exportShowIndex",
-                  !(settings.export?.exportShowIndex ?? false),
-                )
-              }
-            />
-
-            <ToggleRow
-              label={t("exportFilenameTimestamp")}
-              description={t("exportFilenameTimestampDesc")}
-              settingId="export-filename-timestamp"
-              checked={settings.export?.exportFilenameTimestamp ?? false}
-              onChange={() =>
-                updateNestedSetting(
-                  "export",
-                  "exportFilenameTimestamp",
-                  !settings.export?.exportFilenameTimestamp,
-                )
-              }
-            />
-
-            <SettingRow
-              label={t("exportMarkdownDividerLabel")}
-              description={t("exportMarkdownDividerDesc")}
-              settingId="export-markdown-divider">
-              <LazyInput
-                className="settings-input"
-                value={settings.export?.exportMarkdownDivider ?? "---"}
-                onChange={(val) => updateNestedSetting("export", "exportMarkdownDivider", val)}
-                placeholder="---"
-                style={{ width: "180px" }}
-              />
-            </SettingRow>
-
-            <SettingRow
-              label={t("exportCustomUserName")}
-              description={t("exportCustomUserNameDesc")}
-              settingId="export-custom-user-name">
-              <LazyInput
-                className="settings-input"
-                value={settings.export?.customUserName || ""}
-                onChange={(val) => updateNestedSetting("export", "customUserName", val)}
-                placeholder="User"
-                style={{ width: "180px" }}
-              />
-            </SettingRow>
-
-            <SettingRow
-              label={t("exportCustomModelName")}
-              description={t("exportCustomModelNameDesc")}
-              settingId="export-custom-model-name">
-              <LazyInput
-                className="settings-input"
-                value={settings.export?.customModelName || ""}
-                onChange={(val) => updateNestedSetting("export", "customModelName", val)}
-                placeholder="Site Name"
-                style={{ width: "180px" }}
-              />
-            </SettingRow>
-
-            <SettingRow
-              label={t("exportStyleLabel")}
-              description={t("exportStyleDesc")}
-              settingId="export-style">
-              <SelectDropdown
-                className="settings-select-dropdown"
-                buttonClassName="settings-select"
-                options={exportStyleOptions}
-                value={exportStyle}
-                ariaLabel={t("exportStyleLabel")}
-                onChange={(value) =>
-                  updateNestedSetting("export", "exportStyle", value as ExportStyle)
+            <SettingCardAdvanced>
+              <ToggleRow
+                label={t("exportShowIndexLabel")}
+                description={t("exportShowIndexDesc")}
+                settingId="export-show-index"
+                checked={settings.export?.exportShowIndex ?? false}
+                onChange={() =>
+                  updateNestedSetting(
+                    "export",
+                    "exportShowIndex",
+                    !(settings.export?.exportShowIndex ?? false),
+                  )
                 }
               />
-            </SettingRow>
+
+              <ToggleRow
+                label={t("exportFilenameTimestamp")}
+                settingId="export-filename-timestamp"
+                checked={settings.export?.exportFilenameTimestamp ?? false}
+                onChange={() =>
+                  updateNestedSetting(
+                    "export",
+                    "exportFilenameTimestamp",
+                    !settings.export?.exportFilenameTimestamp,
+                  )
+                }
+              />
+
+              <SettingRow
+                label={t("exportMarkdownDividerLabel")}
+                description={t("exportMarkdownDividerDesc")}
+                settingId="export-markdown-divider">
+                <LazyInput
+                  className="settings-input"
+                  value={settings.export?.exportMarkdownDivider ?? "---"}
+                  onChange={(val) => updateNestedSetting("export", "exportMarkdownDivider", val)}
+                  placeholder="---"
+                  style={{ width: "180px" }}
+                />
+              </SettingRow>
+
+              <SettingRow
+                label={t("exportCustomUserName")}
+                description={t("exportCustomUserNameDesc")}
+                settingId="export-custom-user-name">
+                <LazyInput
+                  className="settings-input"
+                  value={settings.export?.customUserName || ""}
+                  onChange={(val) => updateNestedSetting("export", "customUserName", val)}
+                  placeholder="User"
+                  style={{ width: "180px" }}
+                />
+              </SettingRow>
+
+              <SettingRow
+                label={t("exportCustomModelName")}
+                description={t("exportCustomModelNameDesc")}
+                settingId="export-custom-model-name">
+                <LazyInput
+                  className="settings-input"
+                  value={settings.export?.customModelName || ""}
+                  onChange={(val) => updateNestedSetting("export", "customModelName", val)}
+                  placeholder="Site Name"
+                  style={{ width: "180px" }}
+                />
+              </SettingRow>
+
+              <SettingRow
+                label={t("exportStyleLabel")}
+                description={t("exportStyleDesc")}
+                settingId="export-style">
+                <SelectDropdown
+                  className="settings-select-dropdown"
+                  buttonClassName="settings-select"
+                  options={exportStyleOptions}
+                  value={exportStyle}
+                  ariaLabel={t("exportStyleLabel")}
+                  onChange={(value) =>
+                    updateNestedSetting("export", "exportStyle", value as ExportStyle)
+                  }
+                />
+              </SettingRow>
+            </SettingCardAdvanced>
           </SettingCard>
 
           <SettingCard
             title={t("conversationsSettingsTitle")}
-            description={t("conversationsSettingsDesc")}
             settingId="conversations-settings-card">
             <ToggleRow
               label={t("folderRainbowLabel")}
@@ -1468,10 +1563,7 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
       {/* ========== Prompt Tab ========== */}
       {activeTab === FEATURES_TAB_IDS.PROMPTS && (
         <>
-          <SettingCard
-            title={t("promptSettingsTitle")}
-            description={t("promptSettingsDesc")}
-            settingId="prompts-settings-card">
+          <SettingCard title={t("promptSettingsTitle")} settingId="prompts-settings-card">
             <ToggleRow
               label={t("promptDoubleClickSendLabel")}
               description={t("promptDoubleClickSendDesc")}
@@ -1491,15 +1583,19 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
               label={t("promptSubmitShortcutLabel")}
               description={t("promptSubmitShortcutDesc")}
               settingId="shortcuts-prompt-submit-shortcut">
-              <select
-                className="settings-select"
+              <SelectDropdown
+                className="settings-select-dropdown"
+                buttonClassName="settings-select"
+                options={[
+                  { value: "enter", label: t("promptSubmitShortcutEnter") },
+                  { value: "ctrlEnter", label: t("promptSubmitShortcutCtrlEnter") },
+                ]}
                 value={settings.features?.prompts?.submitShortcut ?? "enter"}
-                onChange={(e) =>
-                  updateDeepSetting("features", "prompts", "submitShortcut", e.target.value)
-                }>
-                <option value="enter">{t("promptSubmitShortcutEnter")}</option>
-                <option value="ctrlEnter">{t("promptSubmitShortcutCtrlEnter")}</option>
-              </select>
+                ariaLabel={t("promptSubmitShortcutLabel")}
+                onChange={(value) =>
+                  updateDeepSetting("features", "prompts", "submitShortcut", value)
+                }
+              />
             </SettingRow>
 
             <ToggleRow
@@ -1518,10 +1614,7 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
             />
           </SettingCard>
 
-          <SettingCard
-            title={t("quickQuoteSettingsTitle")}
-            description={t("quickQuoteSettingsDesc")}
-            settingId="quick-quote-settings-card">
+          <SettingCard title={t("quickQuoteSettingsTitle")} settingId="quick-quote-settings-card">
             <ToggleRow
               label={t("quickQuoteEnabledLabel")}
               description={t("quickQuoteEnabledDesc")}
@@ -1542,10 +1635,7 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
 
       {/* ========== Reading History Tab ========== */}
       {activeTab === FEATURES_TAB_IDS.READING_HISTORY && (
-        <SettingCard
-          title={t("readingHistoryTitle")}
-          description={t("readingHistoryDesc")}
-          settingId="reading-history-card">
+        <SettingCard title={t("readingHistoryTitle")} settingId="reading-history-card">
           <ToggleRow
             label={t("readingHistoryPersistenceLabel")}
             description={t("readingHistoryPersistenceDesc")}
@@ -1581,30 +1671,26 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
             settingId="reading-history-cleanup-days"
             disabled={!settings.readingHistory?.persistence}
             onDisabledClick={() => showPrerequisiteToast(readingHistoryLabel)}>
-            <select
-              className="settings-select"
-              value={settings.readingHistory?.cleanupDays || 30}
-              onChange={(e) =>
-                updateNestedSetting("readingHistory", "cleanupDays", parseInt(e.target.value))
+            <SelectDropdown
+              className="settings-select-dropdown"
+              buttonClassName="settings-select"
+              options={toNumberOptions([1, 3, 7, 30, 90, -1], (days) =>
+                days === -1 ? t("forever") : `${days} ${t(days === 1 ? "day" : "days")}`,
+              )}
+              value={String(settings.readingHistory?.cleanupDays || 30)}
+              ariaLabel={t("readingHistoryCleanup")}
+              disabled={!settings.readingHistory?.persistence}
+              onChange={(value) =>
+                updateNestedSetting("readingHistory", "cleanupDays", Number(value))
               }
-              disabled={!settings.readingHistory?.persistence}>
-              <option value={1}>1 {t("day")}</option>
-              <option value={3}>3 {t("days")}</option>
-              <option value={7}>7 {t("days")}</option>
-              <option value={30}>30 {t("days")}</option>
-              <option value={90}>90 {t("days")}</option>
-              <option value={-1}>{t("forever")}</option>
-            </select>
+            />
           </SettingRow>
         </SettingCard>
       )}
 
       {/* ========== 内容交互 Tab ========== */}
       {activeTab === FEATURES_TAB_IDS.CONTENT && (
-        <SettingCard
-          title={t("interactionEnhance")}
-          description={t("interactionEnhanceDesc")}
-          settingId="content-interaction-card">
+        <SettingCard title={t("interactionEnhance")} settingId="content-interaction-card">
           <ToggleRow
             label={t("assistantMermaidLabel")}
             description={t("assistantMermaidDesc")}
@@ -1643,41 +1729,6 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
             }
           />
 
-          <SettingRow
-            label={t("formulaCopyFormatLabel")}
-            description={t("formulaCopyFormatDesc")}
-            settingId="content-formula-copy-format"
-            disabled={!settings.content?.formulaCopy}
-            onDisabledClick={() => showPrerequisiteToast(formulaCopyLabel)}>
-            <SelectDropdown
-              className="settings-select-dropdown"
-              buttonClassName="settings-select"
-              options={formulaCopyFormatOptions}
-              value={formulaCopyFormat}
-              ariaLabel={t("formulaCopyFormatLabel")}
-              disabled={!settings.content?.formulaCopy}
-              onChange={(value) =>
-                updateNestedSetting("content", "formulaCopyFormat", value as FormulaCopyFormat)
-              }
-            />
-          </SettingRow>
-
-          <ToggleRow
-            label={t("formulaDelimiterLabel")}
-            description={t("formulaDelimiterDesc")}
-            settingId="content-formula-delimiter"
-            checked={settings.content?.formulaDelimiter ?? true}
-            disabled={!settings.content?.formulaCopy || formulaCopyFormat !== "latex"}
-            onDisabledClick={showFormulaDelimiterPrerequisiteToast}
-            onChange={() =>
-              updateNestedSetting(
-                "content",
-                "formulaDelimiter",
-                !settings.content?.formulaDelimiter,
-              )
-            }
-          />
-
           <ToggleRow
             label={t("tableCopyLabel")}
             description={t("tableCopyDesc")}
@@ -1687,7 +1738,148 @@ const FeaturesPage: React.FC<FeaturesPageProps> = ({ siteId, initialTab }) => {
               updateNestedSetting("content", "tableCopy", !settings.content?.tableCopy)
             }
           />
+
+          <SettingCardAdvanced>
+            <SettingRow
+              label={t("formulaCopyFormatLabel")}
+              description={t("formulaCopyFormatDesc")}
+              settingId="content-formula-copy-format"
+              disabled={!settings.content?.formulaCopy}
+              onDisabledClick={() => showPrerequisiteToast(formulaCopyLabel)}>
+              <SelectDropdown
+                className="settings-select-dropdown"
+                buttonClassName="settings-select"
+                options={formulaCopyFormatOptions}
+                value={formulaCopyFormat}
+                ariaLabel={t("formulaCopyFormatLabel")}
+                disabled={!settings.content?.formulaCopy}
+                onChange={(value) =>
+                  updateNestedSetting("content", "formulaCopyFormat", value as FormulaCopyFormat)
+                }
+              />
+            </SettingRow>
+
+            <ToggleRow
+              label={t("formulaDelimiterLabel")}
+              description={t("formulaDelimiterDesc")}
+              settingId="content-formula-delimiter"
+              checked={settings.content?.formulaDelimiter ?? true}
+              disabled={!settings.content?.formulaCopy || formulaCopyFormat !== "latex"}
+              onDisabledClick={showFormulaDelimiterPrerequisiteToast}
+              onChange={() =>
+                updateNestedSetting(
+                  "content",
+                  "formulaDelimiter",
+                  !settings.content?.formulaDelimiter,
+                )
+              }
+            />
+          </SettingCardAdvanced>
         </SettingCard>
+      )}
+
+      {/* ========== 全局搜索 Tab ========== */}
+      {activeTab === FEATURES_TAB_IDS.GLOBAL_SEARCH && (
+        <>
+          <SettingCard
+            title={t("globalSearchMatchingSettingsTitle")}
+            settingId="global-search-matching-card">
+            <ToggleRow
+              label={t("globalSearchEnabledLabel")}
+              description={globalSearchEnabledDesc}
+              checked={globalSearchEnabled}
+              onChange={() => updateNestedSetting("globalSearch", "enabled", !globalSearchEnabled)}
+              settingId="global-search-enabled"
+            />
+
+            <SettingRow
+              label={t("globalSearchShortcutSettingLabel")}
+              description={t("globalSearchShortcutSettingDesc")}
+              disabled={!globalSearchEnabled}
+              onDisabledClick={() => showPrerequisiteToast(t("globalSearchEnabledLabel"))}
+              settingId="global-search-shortcut-setting-link">
+              <span className="settings-global-search-shortcut">
+                {globalSearchShortcutParts.map((part, index) => (
+                  <React.Fragment key={index}>
+                    {index > 0 && !isMacLike && <span className="settings-kbd-separator">+</span>}
+                    <kbd className="settings-kbd">{part}</kbd>
+                  </React.Fragment>
+                ))}
+                {doubleShiftToSearch && (
+                  <>
+                    {globalSearchShortcutParts.length > 0 && (
+                      <span className="settings-kbd-separator">/</span>
+                    )}
+                    <kbd className="settings-kbd">Shift</kbd>
+                    <span className="settings-kbd-multiplier">×2</span>
+                  </>
+                )}
+                {globalSearchShortcutParts.length === 0 && !doubleShiftToSearch && (
+                  <span className="settings-kbd-empty">{t("shortcutNotSet")}</span>
+                )}
+              </span>
+              <button
+                className="settings-btn settings-btn-secondary"
+                disabled={!globalSearchEnabled}
+                onClick={handleNavigateToGlobalSearchShortcut}>
+                {t("globalSearchShortcutSettingAction")}
+              </button>
+            </SettingRow>
+
+            <ToggleRow
+              label={t("doubleShiftToSearch")}
+              checked={doubleShiftToSearch}
+              disabled={!globalSearchEnabled}
+              onDisabledClick={() => showPrerequisiteToast(t("globalSearchEnabledLabel"))}
+              onChange={() =>
+                updateNestedSetting("globalSearch", "doubleShift", !doubleShiftToSearch)
+              }
+              settingId="global-search-double-shift"
+            />
+
+            <ToggleRow
+              label={t("globalSearchEnableFuzzySearchLabel")}
+              description={t("globalSearchEnableFuzzySearchDesc")}
+              checked={enableFuzzySearch}
+              disabled={!globalSearchEnabled}
+              onDisabledClick={() => showPrerequisiteToast(t("globalSearchEnabledLabel"))}
+              onChange={() =>
+                updateNestedSetting("globalSearch", "enableFuzzySearch", !enableFuzzySearch)
+              }
+              settingId="global-search-fuzzy-search"
+            />
+          </SettingCard>
+
+          <SettingCard
+            title={t("globalSearchPromptSettingsTitle")}
+            settingId="global-search-prompt-card">
+            <SettingRow
+              label={t("globalSearchPromptEnterBehaviorLabel")}
+              description={t("globalSearchPromptEnterBehaviorDesc")}
+              disabled={!globalSearchEnabled}
+              onDisabledClick={() => showPrerequisiteToast(t("globalSearchEnabledLabel"))}
+              settingId="global-search-prompt-enter-behavior">
+              <SelectDropdown
+                className="settings-select-dropdown"
+                buttonClassName="settings-select"
+                disabled={!globalSearchEnabled}
+                options={[
+                  { value: "smart", label: t("globalSearchPromptEnterBehaviorSmart") },
+                  { value: "locate", label: t("globalSearchPromptEnterBehaviorLocate") },
+                ]}
+                value={promptEnterBehavior}
+                ariaLabel={t("globalSearchPromptEnterBehaviorLabel")}
+                onChange={(value) =>
+                  updateNestedSetting(
+                    "globalSearch",
+                    "promptEnterBehavior",
+                    value as "smart" | "locate",
+                  )
+                }
+              />
+            </SettingRow>
+          </SettingCard>
+        </>
       )}
     </div>
   )

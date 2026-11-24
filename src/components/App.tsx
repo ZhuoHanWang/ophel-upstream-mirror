@@ -25,7 +25,10 @@ import { AI_STUDIO_SHORTCUT_SYNC_EVENT, PromptManager } from "~core/prompt-manag
 import { QueueDispatcher } from "~core/queue-dispatcher"
 import { QuickQuoteActions } from "~components/QuickQuoteActions"
 import { ensureGlobalThemeManager, type ThemeTransitionOrigin } from "~core/theme-manager"
+import { SparkleIcon } from "~components/icons/SparkleIcon"
 import { useEdgePeekController } from "~hooks/useEdgePeekController"
+import { useFirstRunPanelTour } from "~hooks/useFirstRunPanelTour"
+import { useMediaQuery } from "~hooks/useMediaQuery"
 import { useShortcuts } from "~hooks/useShortcuts"
 import { platform } from "~platform"
 import {
@@ -62,6 +65,7 @@ import { ConfirmDialog, FolderSelectDialog, TagManagerDialog } from "./Conversat
 import { DisclaimerModal } from "./DisclaimerModal"
 import { LoadingOverlay } from "./LoadingOverlay"
 import { MainPanel } from "./MainPanel"
+import { PanelOnboardingTour } from "./PanelOnboardingTour"
 import { QueueOverlay } from "./QueueOverlay"
 import { ReleaseNotesModal } from "./ReleaseNotesModal"
 import { QuickButtons } from "./QuickButtons"
@@ -117,7 +121,10 @@ import { useTagsStore } from "~stores/tags-store"
 import {
   ABOUT_SPONSOR_SETTING_ID,
   NAV_IDS,
+  PANEL_DRAWER_MEDIA_QUERY,
   TAB_IDS,
+  TOUCH_INPUT_MEDIA_QUERY,
+  isBuiltinSiteId,
   resolveSettingRoute,
   searchSettingsItems,
   type SettingsSearchItem,
@@ -156,6 +163,7 @@ const LAUNCHER_PEEK_HIDE_DELAY_MS = 250
 const EDGE_TRIGGER_DWELL_MS = 300
 
 const EXPORT_STAGE_TEXT_KEYS: Record<ConversationExportStage, string> = {
+  opening: "exportOverlayOpening",
   "loading-history": "exportOverlayLoadingHistory",
   preparing: "exportOverlayPreparing",
   extracting: "exportOverlayExtracting",
@@ -166,6 +174,7 @@ const EXPORT_STAGE_TEXT_KEYS: Record<ConversationExportStage, string> = {
 }
 
 const OUTLINE_COPY_STAGE_TEXT_KEYS: Record<ConversationExportStage, string> = {
+  opening: "exportOverlayOpening",
   "loading-history": "outlineCopyOverlayLoadingHistory",
   preparing: "outlineCopyOverlayPreparing",
   extracting: "outlineCopyOverlayExtracting",
@@ -246,7 +255,13 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     : ""
   const isDoubleShiftSearchShortcutEnabled =
     settings?.globalSearch?.doubleShift ?? DEFAULT_SETTINGS.globalSearch.doubleShift
+  const isGlobalSearchEnabled =
+    settings?.globalSearch?.enabled ?? DEFAULT_SETTINGS.globalSearch.enabled
   const globalSearchShortcutHintLabel = useMemo(() => {
+    if (!isGlobalSearchEnabled) {
+      return ""
+    }
+
     const labels: string[] = []
 
     if (globalSearchPrimaryShortcutLabel) {
@@ -257,7 +272,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     }
 
     return labels.join(" / ")
-  }, [globalSearchPrimaryShortcutLabel, isDoubleShiftSearchShortcutEnabled])
+  }, [globalSearchPrimaryShortcutLabel, isDoubleShiftSearchShortcutEnabled, isGlobalSearchEnabled])
   const passThroughModifierLabel = isMacLike ? "⌘" : "Ctrl"
   const resolveShortcutLabel = useCallback(
     (actionId: ShortcutActionId): string | null => {
@@ -448,14 +463,16 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   // 单例实例
   const fallbackAdapter = useMemo(() => getAdapter(), [])
   const adapter = propAdapter !== undefined ? propAdapter : fallbackAdapter
-  const siteInstanceKey = adapter?.getSiteInstanceKey() || "_default"
+  const siteSettingsKey = adapter?.getSiteSettingsKey() || "_default"
 
   const promptManager = useMemo(() => {
     return adapter ? new PromptManager(adapter) : null
   }, [adapter])
 
   const queueDispatcher = useMemo(() => {
-    return adapter && promptManager ? new QueueDispatcher(adapter, promptManager) : null
+    return adapter?.supportsPromptSubmit() && promptManager
+      ? new QueueDispatcher(adapter, promptManager)
+      : null
   }, [adapter, promptManager])
 
   // QueueDispatcher lifecycle
@@ -527,6 +544,23 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     },
     [setPanelExpandedState, updateNestedSetting],
   )
+
+  // 触屏窄屏下面板改为侧边抽屉；宽屏触屏保留悬浮/吸附，但悬停交互换成点按。
+  // 按设备能力自动切换，不新增设置项：设置会在多设备间同步，形态必须跟随当前设备
+  const isTouchInput = useMediaQuery(TOUCH_INPUT_MEDIA_QUERY)
+  const isDrawerViewport = useMediaQuery(PANEL_DRAWER_MEDIA_QUERY)
+  const isPanelDrawer = isTouchInput && isDrawerViewport
+  // 抽屉开合只属于当前页面：每次加载都从收起开始，也不写回 panelExpanded，
+  // 避免手机上的开合经同步改动桌面端的面板状态
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false)
+  const closeDrawer = useCallback(() => setIsDrawerOpen(false), [])
+  // 面板当前是否展开：抽屉形态看抽屉开合，其余看持久化的展开状态
+  const isPanelShown = isPanelDrawer ? isDrawerOpen : isPanelExpanded
+
+  // 离开抽屉形态（旋转屏幕、接上鼠标）时收起抽屉，回到持久化的面板状态
+  useEffect(() => {
+    if (!isPanelDrawer) setIsDrawerOpen(false)
+  }, [isPanelDrawer])
 
   // 使用 ref 保持 settings 的最新引用，避免闭包捕获过期值
   const settingsRef = useRef(settings)
@@ -667,6 +701,9 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
 
   // 选中的提示词状态
   const [selectedPrompt, setSelectedPrompt] = useState<Prompt | null>(null)
+  const selectedPromptContextRef = useRef({ adapter, selectedPrompt })
+  selectedPromptContextRef.current = { adapter, selectedPrompt }
+  const clearingSelectedPromptRef = useRef(false)
 
   // 设置模态框状态
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
@@ -969,9 +1006,11 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     handlePanelMouseLeave,
     handleInteractionChange,
   } = useEdgePeekController({
-    edgeSnapState,
+    // 抽屉形态没有吸附边条，整套吸附展开逻辑停用
+    edgeSnapState: isPanelDrawer ? null : edgeSnapState,
     panelMode: settings?.panel?.panelMode,
     isPanelExpanded,
+    isTouchInput,
     findUiElement,
     getQueryRoots: getEdgePeekQueryRoots,
     isSettingsOpenRef,
@@ -1013,6 +1052,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   const [launcherPeekAnchorRect, setLauncherPeekAnchorRect] =
     useState<LauncherPeekAnchorRect | null>(null)
   const isLauncherPeekingRef = useRef(false)
+
   const isLauncherPeekInteractionActiveRef = useRef(false)
   const launcherPeekDwellTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const launcherPeekHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -1041,6 +1081,30 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     setIsLauncherPeeking(false)
     setLauncherPeekAnchorRect(null)
   }, [clearLauncherPeekDwellTimer, clearLauncherPeekHideTimer])
+
+  const preparePanelForTour = useCallback(() => {
+    hideLauncherPeek()
+    if (isPanelDrawer) {
+      setIsDrawerOpen(true)
+      return
+    }
+
+    persistPanelExpanded(true)
+    if (settingsRef.current?.panel?.panelMode === "edge-snap") {
+      setEdgeSnapState(edgeSnapState ?? settingsRef.current.panel.defaultPosition)
+      showEdgePeek()
+    }
+  }, [edgeSnapState, hideLauncherPeek, isPanelDrawer, persistPanelExpanded, showEdgePeek])
+
+  // 吸附模式的 edge-peek 就是实际展开态；收起或进入启动器预览时不保留蒙层。
+  const canShowPanelTour =
+    isPanelShown &&
+    !isLauncherPeeking &&
+    (isPanelDrawer || !edgeSnapState || settings?.panel?.panelMode !== "edge-snap" || isEdgePeeking)
+  const { tourVisible, requestTour, markTourShown, exitTour } = useFirstRunPanelTour(
+    canShowPanelTour,
+    preparePanelForTour,
+  )
 
   const isLauncherPeekRetainedByPointer = useCallback(() => {
     if (isLauncherPeekPointerStaleRef.current) {
@@ -1134,7 +1198,8 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
 
   const handlePanelLogoHoverStart = useCallback(
     (anchorRect: DOMRect, options?: { waitForGroupDwell?: boolean }) => {
-      if (isPanelExpandedRef.current) return
+      // 触屏上的 mouseenter 只是点按的模拟事件，点按本身已经负责开关面板
+      if (isTouchInput || isPanelExpandedRef.current) return
 
       isLauncherPeekPointerStaleRef.current = false
       clearLauncherPeekDwellTimer()
@@ -1165,7 +1230,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         setIsLauncherPeeking(true)
       }, dwellMs)
     },
-    [clearLauncherPeekDwellTimer, clearLauncherPeekHideTimer],
+    [clearLauncherPeekDwellTimer, clearLauncherPeekHideTimer, isTouchInput],
   )
 
   const handlePanelLogoHoverEnd = useCallback(() => {
@@ -1666,13 +1731,21 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     }
 
     const label = resolvedGlobalSearchResultCategoryLabels[activeItem.category]
+    // 全部视图里序号按所在分组计数，与「已显示 x/y」同一口径；单分类视图里两者本就相同
+    const activeGroup =
+      activeGlobalSearchCategory === "all"
+        ? groupedGlobalSearchResults.find((group) => group.category === activeItem.category)
+        : undefined
+    const currentPosition = activeGroup
+      ? activeGroup.items.findIndex((item) => item.id === activeItem.id) + 1
+      : activeVisibleGlobalSearchIndex + 1
     const currentItemText = formatLocalizedText(
       {
         key: "globalSearchContextCurrentItem",
         fallback: "第 {current} 项",
       },
       {
-        current: String(activeVisibleGlobalSearchIndex + 1),
+        current: String(currentPosition),
       },
     )
 
@@ -1690,10 +1763,6 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         )}`,
       }
     }
-
-    const activeGroup = groupedGlobalSearchResults.find(
-      (group) => group.category === activeItem.category,
-    )
 
     if (!activeGroup) {
       return {
@@ -1769,6 +1838,11 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
 
   const openGlobalSettingsSearch = useCallback(
     (source: GlobalSearchOpenSource = "ui") => {
+      // 全局搜索总开关关闭时，所有入口统一不响应
+      if (!(settingsRef.current?.globalSearch?.enabled ?? true)) {
+        return
+      }
+
       globalSearchOpenSourceRef.current = source
 
       if (isSettingsOpenRef.current) {
@@ -2023,16 +2097,11 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
 
         const openPromptsTab = () => {
           persistPanelExpanded(true)
-
-          const tabOrder = settings?.features?.order || DEFAULT_SETTINGS.features.order
-          const promptsTabIndex = tabOrder.indexOf(TAB_IDS.PROMPTS)
-          if (promptsTabIndex >= 0) {
-            window.dispatchEvent(
-              new CustomEvent("ophel:switchTab", {
-                detail: { index: promptsTabIndex },
-              }),
-            )
-          }
+          window.dispatchEvent(
+            new CustomEvent("ophel:switchTab", {
+              detail: { tabId: TAB_IDS.PROMPTS },
+            }),
+          )
         }
 
         const locatePrompt = () => {
@@ -2149,6 +2218,10 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   }, [isGlobalSettingsSearchOpen])
 
   const openGlobalSearchByShortcut = useCallback(() => {
+    if (!(settingsRef.current?.globalSearch?.enabled ?? true)) {
+      return
+    }
+
     if (isGlobalSettingsSearchOpenRef.current) {
       return
     }
@@ -2161,6 +2234,11 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
 
   useEffect(() => {
     const handleOpenSearchShortcut = (event: KeyboardEvent) => {
+      if (tourVisible) {
+        lastShiftPressedAtRef.current = 0
+        return
+      }
+
       // Use ref to check if search is already open
       if (isGlobalSettingsSearchOpenRef.current) {
         return
@@ -2177,10 +2255,16 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
 
       const now = Date.now()
       // Use settingsRef to get the latest settings without re-binding listener
+      const isGlobalSearchEnabled =
+        settingsRef.current?.globalSearch?.enabled ?? DEFAULT_SETTINGS.globalSearch.enabled
       const isDoubleShiftEnabled =
         settingsRef.current?.globalSearch?.doubleShift ?? DEFAULT_SETTINGS.globalSearch.doubleShift
 
-      if (isDoubleShiftEnabled && now - lastShiftPressedAtRef.current <= 360) {
+      if (
+        isGlobalSearchEnabled &&
+        isDoubleShiftEnabled &&
+        now - lastShiftPressedAtRef.current <= 360
+      ) {
         event.preventDefault()
         event.stopPropagation()
         lastShiftPressedAtRef.current = 0
@@ -2196,10 +2280,14 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     return () => {
       window.removeEventListener("keydown", handleOpenSearchShortcut, true)
     }
-  }, [markGlobalSearchShortcutUsed, openGlobalSettingsSearch])
+  }, [markGlobalSearchShortcutUsed, openGlobalSettingsSearch, tourVisible])
 
   useEffect(() => {
     const handleOpenSearchEvent = () => {
+      if (!(settingsRef.current?.globalSearch?.enabled ?? true)) {
+        return
+      }
+
       openGlobalSettingsSearch("event")
     }
 
@@ -2386,14 +2474,41 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     setSelectedPrompt(prompt)
   }, [])
 
-  // 清除选中的提示词
-  const handleClearSelectedPrompt = useCallback(() => {
-    setSelectedPrompt(null)
-    // 同时清空输入框（可选）
-    if (adapter) {
-      adapter.clearTextarea()
+  const clearPromptEditor = useCallback(async (): Promise<boolean> => {
+    if (!promptManager) return true
+    try {
+      return await promptManager.clearEditor()
+    } catch (error) {
+      console.error("[App] Failed to clear prompt input:", error)
+      return false
     }
-  }, [adapter])
+  }, [promptManager])
+
+  // 清空成功后再移除悬浮条，失败时保留重试入口。
+  const handleClearSelectedPrompt = useCallback(async () => {
+    if (!selectedPrompt || clearingSelectedPromptRef.current) return
+    clearingSelectedPromptRef.current = true
+    const promptToClear = selectedPrompt
+    const initialUrl = window.location.href
+    try {
+      const cleared = await clearPromptEditor()
+      const current = selectedPromptContextRef.current
+      if (
+        current.adapter !== adapter ||
+        current.selectedPrompt !== promptToClear ||
+        window.location.href !== initialUrl
+      ) {
+        return
+      }
+      if (!cleared) {
+        showToast(t("promptClearFailed"))
+        return
+      }
+      setSelectedPrompt((prompt) => (prompt === promptToClear ? null : prompt))
+    } finally {
+      clearingSelectedPromptRef.current = false
+    }
+  }, [adapter, clearPromptEditor, selectedPrompt])
 
   // 单独用 useEffect 同步 settings 变化到 manager
   useEffect(() => {
@@ -2415,8 +2530,8 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   // userscript 场景下 App 可能先于核心模块渲染，这里统一复用全局单例
   const themeManager = useMemo(() => {
     // 使用 props 传入的生效适配器：全局 getAdapter() 会绕过内置站点停用与 SitePack 接管
-    const currentSiteInstanceKey = adapter?.getSiteInstanceKey() || "_default"
-    const fallbackTheme = settings ? getSiteTheme(settings, currentSiteInstanceKey) : undefined
+    const currentSiteSettingsKey = adapter?.getSiteSettingsKey() || "_default"
+    const fallbackTheme = settings ? getSiteTheme(settings, currentSiteSettingsKey) : undefined
 
     return ensureGlobalThemeManager({
       mode: fallbackTheme?.mode || "light",
@@ -2453,11 +2568,11 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
       const sites = currentSettings?.theme?.sites || {}
 
       // 获取当前站点 ID（使用 props 传入的生效适配器）
-      const currentSiteInstanceKey = adapter?.getSiteInstanceKey() || "_default"
+      const currentSiteSettingsKey = adapter?.getSiteSettingsKey() || "_default"
 
       // 确保站点配置有完整的默认值，但优先使用已有配置
       const existingSite = currentSettings
-        ? getSiteTheme(currentSettings, currentSiteInstanceKey)
+        ? getSiteTheme(currentSettings, currentSiteSettingsKey)
         : sites._default
       const siteConfig = {
         lightStyleId: "google-gradient",
@@ -2472,7 +2587,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
           ...currentSettings?.theme,
           sites: {
             ...sites,
-            [currentSiteInstanceKey]: {
+            [currentSiteSettingsKey]: {
               ...siteConfig,
               mode: nextPreference, // 最后更新 mode，确保生效
             },
@@ -2515,8 +2630,8 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     if (!isSettingsHydrated) return // 等待 hydration 完成
 
     // 使用当前站点（生效适配器）的配置而非 _default
-    const currentSiteInstanceKey = adapter?.getSiteInstanceKey() || "_default"
-    const siteTheme = themeSites?.[currentSiteInstanceKey] || themeSites?._default
+    const currentSiteSettingsKey = adapter?.getSiteSettingsKey() || "_default"
+    const siteTheme = themeSites?.[currentSiteSettingsKey] || themeSites?._default
     const lightId = siteTheme?.lightStyleId
     const darkId = siteTheme?.darkStyleId
 
@@ -2671,7 +2786,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     if (!isSettingsHydrated || !outlineManager || !adapter || !hasSettings) return
 
     const mode = inlineBookmarkMode || "always"
-    if (!outlineEnabled || mode === "hidden") {
+    if (!outlineEnabled || mode === "hidden" || !adapter.supportsOutlineBookmarks()) {
       InlineBookmarkManager.cleanupInjectedArtifacts()
       return
     }
@@ -2700,63 +2815,138 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   }, [setSettings])
 
   const [isExportDialogOpen, setIsExportDialogOpen] = useState(false)
+  // 导出的是当前页面之外的对话（站点支持按 ID 走接口）时记录目标；为空表示导出当前页面的对话
+  const [exportTarget, setExportTarget] = useState<{
+    id: string
+    title: string
+    sourceId?: string
+  } | null>(null)
 
-  const handleFloatingToolbarExport = useCallback(async () => {
-    if (!conversationManager || !adapter) return
-    const sessionId = adapter.getSessionId()
-    if (!sessionId) {
-      showToast(t("exportNeedOpenFirst"))
-      return
-    }
-    // 用户关闭“导出前显示选项弹窗”时，保持按默认格式一键直出
-    if (settings.export?.exportShowDialog === false) {
-      const format = settings.export?.defaultExportFormat ?? "markdown"
-      const success = await conversationManager.exportConversation(sessionId, format)
-      if (!success) {
-        showToast(t("exportFailed"))
+  const closeExportDialog = useCallback(() => {
+    setIsExportDialogOpen(false)
+    setExportTarget(null)
+  }, [])
+
+  // 导出入口：conversationId 为空表示导出当前页面的对话，否则按目标对话选择路径。
+  // 当前页面没有可导出的对话（如新对话页）时直接提示，不弹出注定失败的导出弹窗
+  const requestConversationExport = useCallback(
+    async (conversationId?: string) => {
+      if (!conversationManager) return
+      const targetId = conversationId || conversationManager.getCurrentExportSessionId()
+      if (!targetId) {
+        showToast(t("exportNeedOpenFirst"))
+        return
       }
-      return
-    }
-    setIsExportDialogOpen(true)
-  }, [
-    conversationManager,
-    adapter,
-    settings.export?.exportShowDialog,
-    settings.export?.defaultExportFormat,
-  ])
+
+      const route = conversationManager.getConversationExportRoute(targetId)
+      // 依赖 DOM 的站点：先打开目标对话，到达后它就是当前对话，沿用下面的弹窗或一键直出流程
+      if (
+        route === "open-first" &&
+        (await conversationManager.openConversationForExport(targetId)) !== "ready"
+      ) {
+        return
+      }
+
+      // 用户关闭“导出前显示选项弹窗”时，保持按默认格式一键直出
+      const sourceId = outlineManager?.getActiveSourceId() ?? "conversation"
+      if (route !== "api" && adapter?.hasExportContent(sourceId) === false) {
+        showToast(t("exportNoContent"))
+        return
+      }
+      const sourceTitle = adapter?.getExportTitle(sourceId)
+      if (settings.export?.exportShowDialog === false) {
+        const format = settings.export?.defaultExportFormat ?? "markdown"
+        const success = await conversationManager.exportConversation(targetId, format, { sourceId })
+        if (!success) {
+          showToast(t("exportFailed"))
+        }
+        return
+      }
+
+      // 接口按 ID 导出不切页：弹窗里显示目标标题，说明导出的不是当前页面的对话
+      setExportTarget(
+        route === "api"
+          ? {
+              id: targetId,
+              title:
+                conversationManager.getConversation(targetId)?.title || t("untitledConversation"),
+            }
+          : sourceTitle
+            ? { id: targetId, title: sourceTitle, sourceId }
+            : null,
+      )
+      setIsExportDialogOpen(true)
+    },
+    [
+      adapter,
+      outlineManager,
+      conversationManager,
+      settings.export?.exportShowDialog,
+      settings.export?.defaultExportFormat,
+    ],
+  )
+
+  const handleFloatingToolbarExport = useCallback(
+    () => requestConversationExport(),
+    [requestConversationExport],
+  )
 
   const handleCustomExport = useCallback(
     async (format: ExportFormat, options: ConversationExportOptions) => {
-      if (!conversationManager || !adapter) {
+      if (!conversationManager) {
         showToast(t("exportFailed"))
         return false
       }
-      const sessionId = adapter.getSessionId()
+      const sessionId = exportTarget?.id ?? conversationManager.getCurrentExportSessionId()
       if (!sessionId) {
         showToast(t("exportNeedOpenFirst"))
         return false
       }
-      const success = await conversationManager.exportConversation(sessionId, format, options)
+      const sourceId = exportTarget?.sourceId ?? outlineManager?.getActiveSourceId()
+      if (
+        conversationManager.getConversationExportRoute(sessionId) !== "api" &&
+        adapter?.hasExportContent(sourceId) === false
+      ) {
+        showToast(t("exportNoContent"))
+        return false
+      }
+      const success = await conversationManager.exportConversation(sessionId, format, {
+        ...options,
+        sourceId,
+      })
       if (!success) {
         showToast(t("exportFailed"))
       }
       return success
     },
-    [conversationManager, adapter],
+    [adapter, conversationManager, exportTarget, outlineManager],
   )
 
-  // 对话列表菜单通过事件请求打开导出弹窗（或按设置直出），与工具箱按钮共用同一入口逻辑
+  // 对话列表菜单通过事件请求导出（带目标对话 ID），工具箱、大纲按钮不带 ID，
+  // 都走同一个入口：弹出导出选项弹窗，或按设置一键直出
   useEffect(() => {
-    const handleOpenExportDialog = () => {
-      void handleFloatingToolbarExport()
+    const handleOpenExportDialog = (event: Event) => {
+      const detail = (event as CustomEvent<{ conversationId?: string } | null>).detail
+      void requestConversationExport(detail?.conversationId)
     }
     window.addEventListener("ophel:openExportDialog", handleOpenExportDialog)
     return () => window.removeEventListener("ophel:openExportDialog", handleOpenExportDialog)
-  }, [handleFloatingToolbarExport])
+  }, [requestConversationExport])
+
+  // 先打开再导出时若导航退化为整页刷新，页面重新加载后在这里接回：
+  // 等页面换成目标对话，再按当前对话继续导出流程
+  const requestConversationExportRef = useRef(requestConversationExport)
+  requestConversationExportRef.current = requestConversationExport
+  useEffect(() => {
+    if (!conversationManager || !isSettingsHydrated) return
+    void conversationManager.resumePendingExportOpen().then((ready) => {
+      if (ready) void requestConversationExportRef.current()
+    })
+  }, [conversationManager, isSettingsHydrated])
 
   const handleFloatingToolbarSegmentedExport = useCallback(async () => {
-    if (!conversationManager || !adapter) return
-    const sessionId = adapter.getSessionId()
+    if (!conversationManager) return
+    const sessionId = conversationManager.getCurrentExportSessionId()
     if (!sessionId) {
       showToast(t("exportNeedOpenFirst"))
       return
@@ -2774,7 +2964,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     } finally {
       setIsSegmentedExporting(false)
     }
-  }, [conversationManager, adapter])
+  }, [conversationManager])
 
   const handleSegmentedExport = useCallback(
     async (segmentIds: string[], mode: ConversationSegmentedExportMode) => {
@@ -2827,7 +3017,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     const current = settingsRef.current
     if (!current) return
 
-    const modelLockConfig = current.modelLock?.[siteInstanceKey] || {
+    const modelLockConfig = current.modelLock?.[siteSettingsKey] || {
       enabled: false,
       keyword: "",
     }
@@ -2839,7 +3029,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         setSettings({
           modelLock: {
             ...current.modelLock,
-            [siteInstanceKey]: {
+            [siteSettingsKey]: {
               ...modelLockConfig,
               enabled: false,
             },
@@ -2851,17 +3041,22 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         setSettings({
           modelLock: {
             ...current.modelLock,
-            [siteInstanceKey]: {
+            [siteSettingsKey]: {
               ...modelLockConfig,
               enabled: true,
             },
           },
         })
         openSettingsModal()
+        // 带上模型锁定卡片的 settingId，让设置页滚动定位到关键词输入处
+        const currentSiteId = adapter.getSiteId()
+        const modelLockSettingId = isBuiltinSiteId(currentSiteId)
+          ? `model-lock-${currentSiteId}`
+          : "model-lock-community-site-pack"
         setTimeout(() => {
           window.dispatchEvent(
             new CustomEvent("ophel:navigateSettingsPage", {
-              detail: { page: "siteSettings", subTab: "modelLock" },
+              detail: { page: "siteSettings", settingId: modelLockSettingId },
             }),
           )
         }, 100)
@@ -2874,7 +3069,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     setSettings({
       modelLock: {
         ...current.modelLock,
-        [siteInstanceKey]: {
+        [siteSettingsKey]: {
           ...modelLockConfig,
           enabled: newEnabled,
         },
@@ -2882,17 +3077,22 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     })
 
     showToast(newEnabled ? t("modelLockEnabled") : t("modelLockDisabled"))
-  }, [adapter, openSettingsModal, setSettings, siteInstanceKey])
+  }, [adapter, openSettingsModal, setSettings, siteSettingsKey])
 
   // 获取当前站点的模型锁定状态
   const isModelLocked = useMemo(() => {
     if (!adapter || !settings) return false
-    return settings.modelLock?.[siteInstanceKey]?.enabled || false
-  }, [adapter, settings, siteInstanceKey])
+    return settings.modelLock?.[siteSettingsKey]?.enabled || false
+  }, [adapter, settings, siteSettingsKey])
 
   // 面板统一切换：快捷键与快捷按钮组共用，确保 edge-snap 模式下同步进入 peek 状态
   const handlePanelToggle = useCallback(() => {
     hideLauncherPeek()
+    if (isPanelDrawer) {
+      setIsDrawerOpen((open) => !open)
+      return
+    }
+
     const expanding = !isPanelExpandedRef.current
     if (expanding && settingsRef.current?.panel?.panelMode === "edge-snap") {
       // 若 edgeSnapState 为 null（拖拽脱吸附后关闭了面板），恢复到默认边缘位置
@@ -2911,13 +3111,28 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     edgeSnapState,
     hideEdgePeek,
     hideLauncherPeek,
+    isPanelDrawer,
     markSyncAfterOpen,
     persistPanelExpanded,
     showEdgePeek,
   ])
 
+  // 面板内「跳转」完成后：触屏抽屉收起，触屏吸附收回边缘，让用户看到跳转结果。
+  // 鼠标设备保持原有行为，吸附面板仍由指针离开时自动收回
+  const handlePanelNavigate = useCallback(() => {
+    if (isPanelDrawer) {
+      setIsDrawerOpen(false)
+      return
+    }
+
+    if (isTouchInput && edgeSnapState && settingsRef.current?.panel?.panelMode === "edge-snap") {
+      hideEdgePeek()
+    }
+  }, [edgeSnapState, hideEdgePeek, isPanelDrawer, isTouchInput])
+
   // 快捷键管理
   useShortcuts({
+    disabled: tourVisible,
     settings,
     adapter,
     outlineManager,
@@ -2926,8 +3141,8 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     onThemeToggle: handleThemeToggle,
     onOpenSettings: openSettingsModal,
     onOpenGlobalSearch: openGlobalSearchByShortcut,
-    isPanelVisible: isPanelExpanded,
-    isSnapped: !!edgeSnapState && !isEdgePeeking, // 吸附且未显示
+    isPanelVisible: isPanelShown,
+    isSnapped: !isPanelDrawer && !!edgeSnapState && !isEdgePeeking, // 吸附且未显示
     onShowSnappedPanel: showEdgePeekFromShortcut,
     onToggleScrollLock: handleToggleScrollLock,
   })
@@ -3044,7 +3259,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
 
   // Manual send: trigger only when focused element is the chat input
   useEffect(() => {
-    if (!adapter || !promptManager) return
+    if (!adapter || !promptManager || !adapter.supportsPromptSubmit()) return
 
     const insertNewLine = (editor: HTMLElement) => {
       if (editor instanceof HTMLTextAreaElement) {
@@ -3197,12 +3412,25 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   // 切换对话时自动清空选中的提示词悬浮条及输入框
   useEffect(() => {
     if (!selectedPrompt || !adapter) return
+    const selectedPromptEditor = adapter.getTextareaElement()
 
-    // 清空悬浮条和输入框
-    const clearPromptAndTextarea = () => {
+    // 新会话立即移除旧悬浮条；清空失败也不能把旧提示词状态带回来。
+    const clearPromptAndTextarea = async () => {
+      const initialUrl = window.location.href
       setSelectedPrompt(null)
-      // 同时清空输入框（adapter.clearTextarea 内部有校验，不会误选全页面）
-      adapter.clearTextarea()
+      // 站点已换成另一个输入框时，保留新会话自己的草稿。
+      if (!selectedPromptEditor?.isConnected) return
+      if (adapter.getTextareaElement() !== selectedPromptEditor) return
+      const cleared = await clearPromptEditor()
+      const current = selectedPromptContextRef.current
+      if (
+        !cleared &&
+        current.adapter === adapter &&
+        (!current.selectedPrompt || current.selectedPrompt === selectedPrompt) &&
+        window.location.href === initialUrl
+      ) {
+        showToast(t("promptClearFailed"))
+      }
     }
 
     window.addEventListener(EVENT_PAGE_URL_CHANGE, clearPromptAndTextarea)
@@ -3210,7 +3438,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     return () => {
       window.removeEventListener(EVENT_PAGE_URL_CHANGE, clearPromptAndTextarea)
     }
-  }, [selectedPrompt, adapter])
+  }, [selectedPrompt, adapter, clearPromptEditor])
 
   // 浮动工具栏设置标签状态
   const [floatingToolbarTagState, setFloatingToolbarTagState] = useState<{
@@ -3270,8 +3498,13 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
           : EXPORT_STAGE_TEXT_KEYS)[exportProgress.stage],
       )
     : ""
+  // 按 ID 走接口的后台导出不碰页面，不需要“保持页面静止”的提示
   const exportOverlayHint = t(
-    exportProgress?.operation === "outline-copy" ? "outlineCopyOverlayHint" : "exportOverlayHint",
+    exportProgress?.operation === "outline-copy"
+      ? "outlineCopyOverlayHint"
+      : exportProgress?.operation === "background-export"
+        ? "exportOverlayHintBackground"
+        : "exportOverlayHint",
   )
 
   const outlineRoleLabels = useMemo(
@@ -3330,16 +3563,21 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   }
 
   const edgeTriggerMode = settings?.panel?.edgeTriggerMode ?? DEFAULT_SETTINGS.panel.edgeTriggerMode
-  const shouldRenderEdgeHoverZone =
+  const isEdgeSnapCollapsed =
+    !isPanelDrawer &&
     isPanelExpanded &&
     Boolean(edgeSnapState) &&
     (settings?.panel?.panelMode ?? "floating") === "edge-snap" &&
-    edgeTriggerMode === "hidden" &&
     !isLauncherPeeking &&
     !isSettingsOpen
+  const shouldRenderEdgeHoverZone = isEdgeSnapCollapsed && edgeTriggerMode === "hidden"
+  // 触屏没有悬停：吸附收起时用一个够大的把手代替边条，点按展开。
+  // 无论把手设置为显示还是隐藏都要提供，否则触屏上没有展开入口
+  const shouldRenderEdgeTouchHandle = isTouchInput && isEdgeSnapCollapsed && !isEdgePeeking
 
   return (
-    <div className={`gh-root ${isPassThrough ? "gh-pass-through" : ""}`}>
+    <div
+      className={`gh-root ${isPassThrough ? "gh-pass-through" : ""} ${isTouchInput ? "is-touch" : ""}`}>
       {shouldRenderEdgeHoverZone && edgeSnapState && (
         <div
           aria-hidden="true"
@@ -3349,15 +3587,31 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         />
       )}
 
+      {shouldRenderEdgeTouchHandle && edgeSnapState && (
+        <button
+          type="button"
+          className={`gh-edge-touch-handle gh-interactive ${edgeSnapState}`}
+          aria-label={`${t("expand")} ${t("panelTitle")}`}
+          onClick={showEdgePeek}>
+          <SparkleIcon size={16} color="brand" />
+        </button>
+      )}
+
       <MainPanel
-        isOpen={isPanelExpanded || isLauncherPeeking}
-        isLauncherPeeking={isLauncherPeeking}
+        isOpen={isPanelShown || (!isPanelDrawer && isLauncherPeeking)}
+        isDrawer={isPanelDrawer}
+        onNavigate={handlePanelNavigate}
+        isLauncherPeeking={!isPanelDrawer && isLauncherPeeking}
         launcherPeekAnchorRect={launcherPeekAnchorRect}
-        onClose={() => {
-          hideLauncherPeek()
-          hideEdgePeek()
-          persistPanelExpanded(false)
-        }}
+        onClose={
+          isPanelDrawer
+            ? closeDrawer
+            : () => {
+                hideLauncherPeek()
+                hideEdgePeek()
+                persistPanelExpanded(false)
+              }
+        }
         promptManager={promptManager}
         conversationManager={conversationManager}
         outlineManager={outlineManager}
@@ -3366,8 +3620,8 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         themeMode={themeMode}
         selectedPromptId={selectedPrompt?.id}
         onPromptSelect={handlePromptSelect}
-        edgeSnapState={edgeSnapState}
-        isEdgePeeking={isEdgePeeking}
+        edgeSnapState={isPanelDrawer ? null : edgeSnapState}
+        isEdgePeeking={!isPanelDrawer && isEdgePeeking}
         onEdgeSnap={(side) => setEdgeSnapState(side)}
         onUnsnap={() => {
           setEdgeSnapState(null)
@@ -3385,13 +3639,14 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
           hasUnseenReleaseNotes
         }
         onOpenReleaseNotes={canShowCurrentReleaseNotes ? openReleaseNotes : undefined}
-        onMouseEnter={handleMainPanelMouseEnter}
-        onMouseLeave={handleMainPanelMouseLeave}
+        onMouseEnter={isPanelDrawer ? undefined : handleMainPanelMouseEnter}
+        onMouseLeave={isPanelDrawer ? undefined : handleMainPanelMouseLeave}
       />
 
       <QuickButtons
+        outlineManager={outlineManager}
         adapter={adapter}
-        isPanelExpanded={isPanelExpanded}
+        isPanelExpanded={isPanelShown}
         hasUnseenReleaseNotes={
           canShowCurrentReleaseNotes &&
           Boolean(releaseNotesMarkdown.trim()) &&
@@ -3474,11 +3729,12 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
       )}
       <ExportDialog
         isOpen={isExportDialogOpen}
-        onClose={() => setIsExportDialogOpen(false)}
+        onClose={closeExportDialog}
         onExport={handleCustomExport}
+        target={exportTarget ? { title: exportTarget.title } : undefined}
         onSegmentedExport={handleFloatingToolbarSegmentedExport}
         onOpenSettings={() => {
-          setIsExportDialogOpen(false)
+          closeExportDialog()
           openSettingsModal()
           setTimeout(() => {
             window.dispatchEvent(
@@ -3883,7 +4139,8 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
           </div>
         </section>
       )}
-      <DisclaimerModal />
+      <DisclaimerModal onAgree={requestTour} />
+      {tourVisible && <PanelOnboardingTour onShown={markTourShown} onExit={exitTour} />}
     </div>
   )
 }

@@ -3,24 +3,29 @@
  * 专用于请求可选权限，尺寸小（400x300），授权后自动关闭
  *
  * URL 参数：
- * - type: allUrls | notifications | cookies | sitePack
+ * - type: allUrls | webdavOrigin | notifications | cookies | sitePack
+ * - origin: WebDAV 服务器的访问模式或 SitePack 域名
  */
 import React, { useEffect, useState } from "react"
 
 import { isSiteMatchPatternOriginPattern } from "~adapters/declarative/match-pattern"
+import { CheckIcon, ClearIcon, ShieldCheckIcon } from "~components/icons"
+import { Button } from "~components/ui"
+import { platform } from "~platform"
 import { useSettingsHydrated, useSettingsStore } from "~stores/settings-store"
+import { SafariWebsiteAccessGuide } from "~tabs/options/components/SafariWebsiteAccessGuide"
 import { getPlatformFontFamily } from "~utils/font"
-import { setLanguage, t } from "~utils/i18n"
+import { initI18n, setLanguage, t } from "~utils/i18n"
 
 import "~styles/settings.css"
 
-// 注入页面级样式，去除滚动条
+// 授权指引展开后允许滚动，避免小窗口截断操作。
 const PERM_PAGE_STYLES = `
   html, body {
-    overflow: hidden !important;
+    overflow-x: hidden;
     margin: 0;
     padding: 0;
-    height: 100%;
+    min-height: 100%;
   }
 `
 
@@ -31,6 +36,13 @@ const PERMISSION_CONFIGS = {
     descKey: "permAllUrlsDesc",
     deniedKey: "permissionDenied",
     origins: ["<all_urls>"],
+    permissions: [] as string[],
+  },
+  webdavOrigin: {
+    titleKey: "permWebdavTitle",
+    descKey: "permWebdavDesc",
+    deniedKey: "permissionDenied",
+    origins: [] as string[],
     permissions: [] as string[],
   },
   notifications: {
@@ -52,6 +64,7 @@ const PERMISSION_CONFIGS = {
 type PermissionType = keyof typeof PERMISSION_CONFIGS
 
 interface PermissionRequestConfig {
+  type: PermissionType | "sitePack"
   titleKey: string
   descKey: string
   deniedKey: string
@@ -67,6 +80,7 @@ const readPermissionRequestConfig = (): PermissionRequestConfig => {
       new Set(params.getAll("origin").filter(isSiteMatchPatternOriginPattern)),
     ).sort((left, right) => left.localeCompare(right))
     return {
+      type: "sitePack",
       titleKey: "sitePacksPermissionTitle",
       descKey: "sitePacksPermissionDesc",
       deniedKey: "sitePacksPermissionDenied",
@@ -80,12 +94,27 @@ const readPermissionRequestConfig = (): PermissionRequestConfig => {
   }
 
   const type = params.get("type") as PermissionType
-  return PERMISSION_CONFIGS[type && type in PERMISSION_CONFIGS ? type : "allUrls"]
+  const permissionType = type && type in PERMISSION_CONFIGS ? type : "allUrls"
+  const config: PermissionRequestConfig = {
+    type: permissionType,
+    ...PERMISSION_CONFIGS[permissionType],
+  }
+  if (permissionType === "webdavOrigin") {
+    const origin = params.get("origin")
+    config.origins = origin && isSiteMatchPatternOriginPattern(origin) ? [origin] : []
+  }
+  return config
 }
 
 const PermissionRequestPage: React.FC = () => {
   const [status, setStatus] = useState<"pending" | "granted" | "denied">("pending")
   const [config] = useState(readPermissionRequestConfig)
+  const [checking, setChecking] = useState(false)
+  const [checkFailed, setCheckFailed] = useState(false)
+  const browserManagedRequest =
+    platform.hasCapability("browserManagedHostPermissions") &&
+    (config.type === "allUrls" || config.type === "webdavOrigin")
+  const showAllWebsitesDescription = browserManagedRequest && config.type === "allUrls"
   const [_langReady, setLangReady] = useState(false)
   const { settings } = useSettingsStore()
   const isHydrated = useSettingsHydrated()
@@ -93,15 +122,23 @@ const PermissionRequestPage: React.FC = () => {
   // 初始化语言
   useEffect(() => {
     if (isHydrated) {
-      if (settings?.language) {
-        setLanguage(settings.language)
+      let cancelled = false
+      // 等语言资源加载完成后再标记就绪，避免非英语用户看到英文闪帧
+      void initI18n().then(() => {
+        if (cancelled) return
+        if (settings?.language) {
+          setLanguage(settings.language)
+        }
+        // 语言设置完成后标记为就绪，触发重渲染
+        setLangReady(true)
+      })
+      return () => {
+        cancelled = true
       }
-      // 语言设置完成后标记为就绪，触发重渲染
-      setLangReady(true)
     }
   }, [isHydrated, settings?.language])
 
-  // 注入页面级样式（去除滚动条）
+  // 注入权限请求页的文档布局样式。
   useEffect(() => {
     const style = document.createElement("style")
     style.textContent = PERM_PAGE_STYLES
@@ -125,6 +162,8 @@ const PermissionRequestPage: React.FC = () => {
 
   // 请求权限
   const handleRequest = async () => {
+    setChecking(true)
+    setCheckFailed(false)
     try {
       if (config.origins.length === 0 && config.permissions.length === 0) {
         throw new Error("Permission request contains no valid permissions")
@@ -133,10 +172,15 @@ const PermissionRequestPage: React.FC = () => {
         origins: config.origins,
         permissions: config.permissions,
       })
-      const granted = await chrome.permissions.request({
+      const query = {
         origins: config.origins.length > 0 ? config.origins : undefined,
         permissions: config.permissions.length > 0 ? config.permissions : undefined,
-      })
+      }
+      // Safari 的网站访问在系统设置中管理；刷新只核验本次请求的范围。
+      if (!browserManagedRequest) await chrome.permissions.request(query)
+      const granted = await chrome.permissions.contains(query)
+
+      if (browserManagedRequest && !granted) return
 
       console.warn("[PermRequest] Permission granted:", granted)
       if (granted) {
@@ -154,10 +198,16 @@ const PermissionRequestPage: React.FC = () => {
       }
     } catch (e) {
       console.error("[PermRequest] Permission request failed:", e)
+      if (browserManagedRequest) {
+        setCheckFailed(true)
+        return
+      }
       setStatus("denied")
       setTimeout(() => {
         window.close()
       }, 1000)
+    } finally {
+      setChecking(false)
     }
   }
 
@@ -170,26 +220,14 @@ const PermissionRequestPage: React.FC = () => {
   }
 
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        background: "var(--gh-bg, #ffffff)",
-        fontFamily: getPlatformFontFamily(),
-        padding: "20px",
-        overflow: "hidden",
-      }}>
-      <div
-        style={{
-          textAlign: "center",
-          maxWidth: "320px",
-        }}>
+    <div className="perm-request-page" style={{ fontFamily: getPlatformFontFamily() }}>
+      <div className="perm-request-content">
         {status === "pending" && (
           <>
             {/* 图标 */}
-            <div style={{ fontSize: "48px", marginBottom: "16px" }}>🔐</div>
+            <div className="perm-request-icon" aria-hidden="true">
+              <ShieldCheckIcon size={28} />
+            </div>
 
             {/* 标题 */}
             <h1
@@ -199,7 +237,7 @@ const PermissionRequestPage: React.FC = () => {
                 marginBottom: "12px",
                 color: "var(--gh-text, #1f2937)",
               }}>
-              {t(config.titleKey)}
+              {t(showAllWebsitesDescription ? "safariWebsiteAccess" : config.titleKey)}
             </h1>
 
             {/* 描述 */}
@@ -210,50 +248,45 @@ const PermissionRequestPage: React.FC = () => {
                 marginBottom: "24px",
                 lineHeight: 1.5,
               }}>
-              {t(config.descKey, config.descParams)}
+              {t(
+                showAllWebsitesDescription ? "safariWebsiteAccessDesc" : config.descKey,
+                config.descParams,
+              )}
             </p>
 
+            {config.type === "webdavOrigin" && (
+              <p className="perm-request-origin">{config.origins[0]}</p>
+            )}
+
+            {browserManagedRequest && (
+              <>
+                <div aria-live="polite" className="settings-perm-request-status">
+                  {t(checkFailed ? "permissionCheckFailed" : "safariWebsiteAccessManaged")}
+                </div>
+                <SafariWebsiteAccessGuide showAllWebsitesHint={config.type === "allUrls"} />
+              </>
+            )}
+
             {/* 按钮 */}
-            <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
-              <button
-                onClick={handleCancel}
-                style={{
-                  padding: "10px 24px",
-                  borderRadius: "8px",
-                  border: "1px solid var(--gh-border, #e5e7eb)",
-                  background: "transparent",
-                  color: "var(--gh-text-secondary, #6b7280)",
-                  fontSize: "14px",
-                  cursor: "pointer",
-                }}>
-                {t("cancel")}
-              </button>
-              <button
-                onClick={handleRequest}
-                style={{
-                  padding: "10px 24px",
-                  borderRadius: "8px",
-                  border: "none",
-                  background: "var(--gh-primary, #4285f4)",
-                  color: "white",
-                  fontSize: "14px",
-                  fontWeight: 500,
-                  cursor: "pointer",
-                }}>
-                {t("allow")}
-              </button>
+            <div className="perm-request-actions">
+              <Button onClick={handleCancel}>{t("cancel")}</Button>
+              <Button variant="primary" onClick={handleRequest} disabled={checking}>
+                {t(checking ? "refreshing" : browserManagedRequest ? "refreshStatus" : "allow")}
+              </Button>
             </div>
           </>
         )}
 
         {status === "granted" && (
           <>
-            <div style={{ fontSize: "48px", marginBottom: "16px" }}>✅</div>
+            <div className="perm-request-icon is-success" aria-hidden="true">
+              <CheckIcon size={28} />
+            </div>
             <h1
               style={{
                 fontSize: "18px",
                 fontWeight: 600,
-                color: "#10b981",
+                color: "var(--gh-success, #10b981)",
               }}>
               {t("permissionGranted")}
             </h1>
@@ -270,12 +303,14 @@ const PermissionRequestPage: React.FC = () => {
 
         {status === "denied" && (
           <>
-            <div style={{ fontSize: "48px", marginBottom: "16px" }}>❌</div>
+            <div className="perm-request-icon is-danger" aria-hidden="true">
+              <ClearIcon size={28} />
+            </div>
             <h1
               style={{
                 fontSize: "18px",
                 fontWeight: 600,
-                color: "#ef4444",
+                color: "var(--gh-text-danger, #ef4444)",
               }}>
               {t(config.deniedKey, config.descParams)}
             </h1>

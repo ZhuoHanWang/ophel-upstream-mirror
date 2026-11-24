@@ -1,2 +1,7 @@
 export const BOOKMARKS_STORAGE_KEY = "bookmarks"
 export const USAGE_MONITOR_STORAGE_KEY = "ophel:usageMonitor"
+export const SYNC_TARGET_HINT_STORAGE_KEY = "ophel:syncTargetHintSeen:v1"
+export const PENDING_EXPORT_OPEN_STORAGE_KEY = "ophel:pendingExportOpen"
+export const GUIDANCE_STORAGE_KEY_PREFIX = "ophel:guidance:"
+export const WEBDAV_BACKUP_STATUS_STORAGE_KEY = "ophel:webdavBackupStatus:v1"
+export const WEBDAV_BACKUP_STATE_KEY = "ophel:webdavBackup:v1"

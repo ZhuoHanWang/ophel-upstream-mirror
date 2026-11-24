@@ -18,6 +18,7 @@ export const config: PlasmoCSConfig = {
     "https://grok.com/*",
     "https://claude.ai/*",
     "https://www.doubao.com/*",
+    "https://www.dola.com/*",
     "https://ima.qq.com/*",
     "https://chat.deepseek.com/*",
     "https://www.kimi.com/*",
@@ -28,6 +29,8 @@ export const config: PlasmoCSConfig = {
     "https://qianwen.com/*",
     "https://yuanbao.tencent.com/*",
     "https://chat.z.ai/*",
+    "https://zchat.z.ai/*",
+    "https://www.zchat.z.ai/*",
   ],
   world: "MAIN",
   run_at: "document_start", // 尽早运行以劫持 API

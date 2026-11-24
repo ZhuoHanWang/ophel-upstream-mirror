@@ -12,6 +12,7 @@ import {
   DeleteIcon,
   EditIcon,
   ExportIcon,
+  EyeClosedIcon,
   EyeIcon,
   GlobeIcon,
   ImportIcon,
@@ -21,9 +22,18 @@ import {
   SplitLinesToQueueIcon,
   SettingsIcon,
   TimeIcon,
+  VariableIcon,
 } from "~components/icons"
 import { ContextMenu, MenuButton } from "~components/ConversationMenus"
-import { Button, ConfirmDialog, InputDialog, SafeSvgMarkup, Tooltip } from "~components/ui"
+import {
+  Button,
+  ConfirmDialog,
+  DialogOverlay,
+  InputDialog,
+  SafeSvgMarkup,
+  SelectDropdown,
+  Tooltip,
+} from "~components/ui"
 import {
   extractVariables,
   type ParsedVariable,
@@ -51,7 +61,7 @@ import { APP_NAME } from "~utils/config"
 import { t } from "~utils/i18n"
 import { initCopyButtons } from "~utils/icons"
 import { renderMarkdown } from "~utils/markdown"
-import { OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS } from "~utils/dom-toolkit"
+import { isEventFromEscapeLayer, OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS } from "~utils/dom-toolkit"
 import type { Prompt } from "~utils/storage"
 import { showToast } from "~utils/toast"
 import { createSafeHTML } from "~utils/trusted-types"
@@ -63,6 +73,8 @@ interface PromptsTabProps {
   selectedPlatforms: string[]
   setSelectedPlatforms: React.Dispatch<React.SetStateAction<string[]>>
   onPromptSelect?: (prompt: Prompt | null) => void
+  // 提示词已写入输入框（插入或发送）后调用；触屏抽屉据此收起，让用户看到输入框
+  onPromptUsed?: () => void
   selectedPromptId?: string | null
 }
 
@@ -89,73 +101,26 @@ type ChainDraft = Omit<PromptChain, "id" | "createdAt" | "updatedAt"> & {
 }
 
 const CHAIN_EDITOR_PORTAL_STYLES = `
+/* 弹窗骨架（头部 / 内容 / 页脚、背景、圆角、阴影）来自共享的 .gh-dialog-frame，这里只放编辑器自己的部分 */
 .gh-chain-editor {
-  width: min(680px, 92vw);
-  max-height: 86vh;
-  padding: 0 !important;
-  border-radius: 12px;
-  background: var(--gh-bg, #ffffff);
   color: var(--gh-text, #1f2937);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  box-shadow: var(--gh-shadow-lg, 0 20px 50px rgba(0, 0, 0, 0.3));
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
   animation: slideUp 0.25s ease-out;
 }
 
-.gh-chain-editor-header,
-.gh-chain-editor-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 16px 18px;
-  border-bottom: 1px solid var(--gh-border, #e5e7eb);
-}
-
-.gh-chain-editor-footer {
-  justify-content: flex-end;
-  border-top: 1px solid var(--gh-border, #e5e7eb);
-  border-bottom: none;
-}
-
-.gh-chain-editor-title {
-  color: var(--gh-text, #1f2937);
-  font-size: 16px;
-  font-weight: 650;
-}
-
-.gh-chain-editor-subtitle,
 .gh-chain-section-subtitle,
 .gh-chain-field-help {
-  color: var(--gh-text-tertiary, #9ca3af);
+  color: var(--gh-text-secondary, #6b7280);
   font-size: 12px;
+  font-weight: 400;
   line-height: 1.45;
 }
 
-.gh-chain-editor-close {
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: 6px;
-  background: var(--gh-hover, #f3f4f6);
-  color: var(--gh-text-secondary, #6b7280);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
+/* 内容区的滚动条样式（滚动与内边距来自共享的 .gh-dialog-frame-body） */
 .gh-chain-editor-scroll {
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px 18px;
-  overscroll-behavior: contain;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--gh-text-tertiary, #9ca3af) 64%, transparent)
+  scrollbar-color: color-mix(in srgb, var(--gh-text-tertiary, #8d94a1) 64%, transparent)
     transparent;
 }
 
@@ -171,7 +136,7 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
   min-height: 42px;
   border: 3px solid transparent;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--gh-text-tertiary, #9ca3af) 56%, transparent);
+  background: color-mix(in srgb, var(--gh-text-tertiary, #8d94a1) 56%, transparent);
   background-clip: content-box;
 }
 
@@ -197,12 +162,11 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
 }
 
 .gh-chain-field input,
-.gh-chain-field textarea,
-.gh-chain-step-row select {
+.gh-chain-field textarea {
   width: 100%;
   box-sizing: border-box;
   border: 1px solid var(--gh-input-border, #d1d5db);
-  border-radius: 7px;
+  border-radius: 6px;
   background: var(--gh-input-bg, var(--gh-bg, #ffffff));
   color: var(--gh-text, #1f2937);
   font: inherit;
@@ -210,8 +174,7 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
   outline: none;
 }
 
-.gh-chain-field input,
-.gh-chain-step-row select {
+.gh-chain-field input {
   height: 34px;
   padding: 0 10px;
 }
@@ -226,17 +189,9 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
 }
 
 .gh-chain-field input:focus,
-.gh-chain-field textarea:focus,
-.gh-chain-step-row select:focus {
+.gh-chain-field textarea:focus {
   border-color: var(--gh-primary, #4285f4);
-  box-shadow: 0 0 0 2px rgba(66, 133, 244, 0.12);
-}
-
-.gh-chain-icon-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--gh-primary, #4285f4) 12%, transparent);
 }
 
 .gh-chain-visibility-toggle {
@@ -288,6 +243,11 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
   background: var(--gh-primary, #4285f4);
 }
 
+.gh-chain-visibility-toggle input:focus-visible + .gh-chain-visibility-switch {
+  outline: 2px solid color-mix(in srgb, var(--gh-primary, #4285f4) 55%, transparent);
+  outline-offset: 2px;
+}
+
 .gh-chain-visibility-toggle input:checked + .gh-chain-visibility-switch::after {
   transform: translateX(12px);
 }
@@ -301,6 +261,23 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.gh-chain-icon-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+/* 放不下时（窄弹窗、长文案）整块换到图标控件下面，而不是把图标控件挤变形 */
+.gh-chain-visibility {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
 }
 
 .gh-chain-icon-preview {
@@ -321,8 +298,16 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
 }
 
 .gh-chain-icon-preview.empty {
-  color: var(--gh-text-tertiary, #9ca3af);
+  color: var(--gh-text-secondary, #6b7280);
   font-weight: 400;
+}
+
+/* 已选图标只需一个方块预览，不再铺满整行 */
+.gh-chain-icon-preview:not(.empty) {
+  flex: 0 0 44px;
+  width: 44px;
+  padding: 0;
+  justify-content: center;
 }
 
 .gh-chain-icon-preview-svg {
@@ -357,7 +342,7 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
 
 .gh-chain-icon-select-btn:hover {
   border-color: var(--gh-primary, #3b82f6);
-  background: var(--gh-primary-light, #eff6ff);
+  background: color-mix(in srgb, var(--gh-primary, #3b82f6) 8%, var(--gh-bg, #ffffff));
 }
 
 .gh-chain-editor-section {
@@ -430,6 +415,39 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
   gap: 10px;
 }
 
+/* 添加步骤：放在步骤列表末尾的一整行（原来是标题栏右上角的文字按钮，不容易发现）；
+   与面板底部的添加按钮同一形态：实线描边、主色文字，悬停出淡底 */
+.gh-chain-add-step-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--gh-border, #e5e7eb);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--gh-primary-text, var(--gh-primary, #4285f4));
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.gh-chain-add-step-btn:hover {
+  background: color-mix(in srgb, var(--gh-primary, #4285f4) 8%, transparent);
+  border-color: color-mix(in srgb, var(--gh-primary, #4285f4) 40%, var(--gh-border, #e5e7eb));
+}
+
+.gh-chain-add-step-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--gh-primary, #4285f4) 40%, transparent);
+  outline-offset: 2px;
+}
+
 .gh-chain-step-row {
   display: flex;
   flex-direction: column;
@@ -497,7 +515,7 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
 .gh-chain-step-mode-switch {
   display: flex;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--gh-bg-secondary, #f3f4f6);
   border: 1px solid var(--gh-border, #e5e7eb);
   gap: 0;
@@ -507,9 +525,9 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
 .gh-chain-step-mode-btn {
   padding: 4px 10px;
   border: none;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
-  color: var(--gh-text-tertiary, #9ca3af);
+  color: var(--gh-text-secondary, #6b7280);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -519,7 +537,7 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
 }
 
 .gh-chain-step-mode-btn:hover {
-  color: var(--gh-text-secondary, #6b7280);
+  color: var(--gh-text, #1f2937);
 }
 
 .gh-chain-step-mode-btn.active {
@@ -530,15 +548,14 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
 }
 
 .gh-chain-step-delete-btn {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   margin-left: auto;
   flex-shrink: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   border: none;
   background: transparent;
-  color: var(--gh-text-tertiary, #d1d5db);
-  opacity: 0;
+  color: var(--gh-text-secondary, #6b7280);
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   display: inline-flex;
   align-items: center;
@@ -547,19 +564,21 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
   position: relative;
 }
 
-.gh-chain-step-row:hover .gh-chain-step-delete-btn {
-  opacity: 1;
-}
-
 .gh-chain-step-delete-btn:hover {
-  background: rgba(254, 226, 226, 1);
+  background: var(
+    --gh-bg-danger,
+    color-mix(in srgb, var(--gh-danger, #ef4444) 10%, transparent)
+  );
   color: var(--gh-text-danger, #ef4444);
   transform: scale(1.05);
 }
 
 .gh-chain-step-delete-btn:active {
   transform: scale(0.95);
-  background: rgba(254, 202, 202, 1);
+  background: var(
+    --gh-bg-danger-hover,
+    color-mix(in srgb, var(--gh-danger, #ef4444) 18%, transparent)
+  );
 }
 
 .gh-chain-step-delete-btn svg {
@@ -592,13 +611,14 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
 .gh-chain-step-inline-input:focus {
   border-color: var(--gh-primary, #4285f4);
   background: var(--gh-bg, #ffffff);
-  box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.08);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--gh-primary, #4285f4) 8%, transparent);
 }
 
 .gh-chain-step-inline-input::placeholder {
-  color: var(--gh-text-tertiary, #9ca3af);
+  color: var(--gh-text-secondary, #6b7280);
 }
 
+/* 步骤里选择提示词的可搜索下拉（共享 SelectDropdown 的按钮） */
 .gh-chain-step-prompt-select {
   width: 100%;
   height: 36px;
@@ -607,6 +627,7 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
   border-radius: 8px;
   background: var(--gh-bg-secondary, #f9fafb);
   color: var(--gh-text, #1f2937);
+  font-family: inherit;
   font-size: 13px;
   outline: none;
   transition: all 0.15s;
@@ -616,7 +637,7 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
 .gh-chain-step-prompt-select:focus {
   border-color: var(--gh-primary, #4285f4);
   background: var(--gh-bg, #ffffff);
-  box-shadow: 0 0 0 3px rgba(66, 133, 244, 0.08);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--gh-primary, #4285f4) 8%, transparent);
 }
 
 .gh-chain-step-actions {
@@ -626,9 +647,9 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
 
 .gh-chain-step-empty {
   padding: 20px;
-  border: 1.5px dashed var(--gh-border, #d1d5db);
+  border: 1px solid var(--gh-border, #e5e7eb);
   border-radius: 10px;
-  color: var(--gh-text-tertiary, #9ca3af);
+  color: var(--gh-text-secondary, #6b7280);
   font-size: 13px;
   text-align: center;
 }
@@ -640,6 +661,20 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
   margin-top: 8px;
 }
 
+.gh-chain-variable-group {
+  margin-top: 10px;
+}
+
+.gh-chain-variable-group .gh-chain-variable-preview {
+  margin-top: 6px;
+}
+
+.gh-chain-variable-label {
+  display: block;
+  color: var(--gh-text-secondary, #6b7280);
+  font-size: 12px;
+}
+
 .gh-chain-variable-chip,
 .gh-chain-variable-muted {
   padding: 4px 7px;
@@ -649,9 +684,9 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
 }
 
 .gh-chain-variable-chip {
-  border: 1px solid rgba(66, 133, 244, 0.25);
-  background: rgba(66, 133, 244, 0.08);
-  color: var(--gh-primary, #4285f4);
+  border: 1px solid color-mix(in srgb, var(--gh-primary, #4285f4) 25%, transparent);
+  background: color-mix(in srgb, var(--gh-primary, #4285f4) 8%, transparent);
+  color: var(--gh-primary-text, var(--gh-primary, #4285f4));
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
@@ -661,8 +696,23 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
   color: var(--gh-text-secondary, #6b7280);
 }
 
+/* 内置变量是可点击的按钮：点击把它插入到"直接输入"步骤的光标处 */
+button.gh-chain-variable-chip {
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+button.gh-chain-variable-chip:hover {
+  background: color-mix(in srgb, var(--gh-primary, #4285f4) 16%, transparent);
+}
+
+button.gh-chain-variable-chip:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--gh-primary, #4285f4) 55%, transparent);
+  outline-offset: 2px;
+}
+
 .gh-chain-variable-muted {
-  color: var(--gh-text-tertiary, #9ca3af);
+  color: var(--gh-text-secondary, #6b7280);
 }
 
 .gh-chain-preview-section {
@@ -704,11 +754,9 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
 }
 
 .gh-chain-preview-nav-label {
-  color: var(--gh-text-tertiary, #9ca3af);
-  font-size: 11px;
+  color: var(--gh-text-secondary, #6b7280);
+  font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   margin-right: 4px;
   flex-shrink: 0;
 }
@@ -736,8 +784,8 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
 }
 
 .gh-chain-preview-nav-btn:hover {
-  background: rgba(66, 133, 244, 0.08);
-  color: var(--gh-primary, #4285f4);
+  background: color-mix(in srgb, var(--gh-primary, #4285f4) 8%, transparent);
+  color: var(--gh-primary-text, var(--gh-primary, #4285f4));
 }
 
 .gh-chain-preview-nav-btn .nav-btn-num {
@@ -761,8 +809,8 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
 }
 
 .gh-chain-preview-nav-btn:hover .nav-btn-num {
-  background: rgba(66, 133, 244, 0.15);
-  color: var(--gh-primary, #4285f4);
+  background: color-mix(in srgb, var(--gh-primary, #4285f4) 15%, transparent);
+  color: var(--gh-primary-text, var(--gh-primary, #4285f4));
 }
 
 .gh-chain-preview-content {
@@ -862,13 +910,13 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
   margin: 0.75em 0;
   padding: 8px 14px;
   border-left: 3px solid var(--gh-primary, #4285f4);
-  background: rgba(66, 133, 244, 0.04);
+  background: color-mix(in srgb, var(--gh-primary, #4285f4) 4%, transparent);
   border-radius: 0 6px 6px 0;
   color: var(--gh-text-secondary, #6b7280);
 }
 
 .gh-chain-preview-empty {
-  color: var(--gh-text-tertiary, #9ca3af);
+  color: var(--gh-text-secondary, #6b7280);
   font-style: italic;
 }
 
@@ -882,7 +930,6 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
     grid-template-columns: 1fr;
   }
 
-  .gh-chain-icon-header,
   .gh-chain-icon-control-row {
     align-items: stretch;
     flex-direction: column;
@@ -908,6 +955,52 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
     position: static;
     backdrop-filter: none;
   }
+}
+
+/* 编辑器渲染在页面 body 上，面板 style.css 里的减弱动效规则够不到，这里单独声明 */
+@media (prefers-reduced-motion: reduce) {
+  .gh-chain-editor,
+  .gh-chain-step-row,
+  .gh-chain-step-delete-btn,
+  .gh-chain-step-inline-input,
+  .gh-chain-step-prompt-select,
+  .gh-chain-step-mode-btn,
+  .gh-chain-preview-toggle,
+  .gh-chain-preview-nav-btn,
+  .gh-chain-add-step-btn {
+    transition: none !important;
+  }
+}
+`
+
+// 分类管理弹窗同样渲染在页面 body 上，行内图标按钮的悬停态随弹窗一起注入；只用 html 上的预置主题变量
+const CATEGORY_MODAL_PORTAL_STYLES = `
+.gh-prompt-category-manage-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--gh-text-tertiary, #8d94a1);
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+.gh-prompt-category-manage-btn:hover {
+  background: var(--gh-hover, #f3f4f6);
+  color: var(--gh-text, #1f2937);
+}
+.gh-prompt-category-manage-btn.danger:hover {
+  background: var(
+    --gh-bg-danger,
+    color-mix(in srgb, var(--gh-danger, #ef4444) 10%, transparent)
+  );
+  color: var(--gh-text-danger, #ef4444);
+}
+.gh-prompt-category-manage-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--gh-primary, #4285f4) 40%, transparent);
+  outline-offset: 1px;
 }
 `
 
@@ -952,53 +1045,6 @@ const parseImportedPrompts = (value: unknown): Prompt[] | null => {
 
   return promptList
 }
-// 根据分类名称哈希自动分配颜色索引 1-7
-const getCategoryColorIndex = (categoryName: string): number => {
-  let hash = 0
-  for (let i = 0; i < categoryName.length; i++) {
-    hash = categoryName.charCodeAt(i) + ((hash << 5) - hash)
-  }
-  return (Math.abs(hash) % 7) + 1
-}
-
-const CATEGORY_COLOR_FALLBACKS: Record<number, string> = {
-  1: "#fecaca",
-  2: "#fed7aa",
-  3: "#fef08a",
-  4: "#bbf7d0",
-  5: "#a5f3fc",
-  6: "#c7d2fe",
-  7: "#f5d0fe",
-}
-
-const getResolvedCategoryColor = (colorIndex: number): string => {
-  const variableName = `--gh-category-${colorIndex}`
-
-  if (typeof window !== "undefined" && typeof document !== "undefined") {
-    const targets: HTMLElement[] = []
-    const hosts = document.querySelectorAll<HTMLElement>("plasmo-csui, #ophel-userscript-root")
-
-    hosts.forEach((host) => {
-      targets.push(host)
-
-      const root = host.shadowRoot?.querySelector<HTMLElement>(".gh-root")
-      if (root) {
-        targets.push(root)
-      }
-    })
-
-    targets.push(document.documentElement)
-
-    for (const target of targets) {
-      const color = window.getComputedStyle(target).getPropertyValue(variableName).trim()
-      if (color) {
-        return color
-      }
-    }
-  }
-
-  return CATEGORY_COLOR_FALLBACKS[colorIndex] || "var(--gh-hover, #f3f4f6)"
-}
 
 export const PromptsTab: React.FC<PromptsTabProps> = ({
   manager,
@@ -1007,19 +1053,22 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   selectedPlatforms,
   setSelectedPlatforms,
   onPromptSelect,
+  onPromptUsed,
   selectedPromptId,
 }) => {
   const DOUBLE_CLICK_DELAY_MS = 340
   const supportedPlatforms = useSupportedAiPlatforms()
+  const supportsPromptSubmit = adapter?.supportsPromptSubmit() ?? true
 
   const doubleClickToSend = useSettingsStore(
-    (state) => state.settings.features?.prompts?.doubleClickToSend ?? false,
+    (state) =>
+      supportsPromptSubmit && (state.settings.features?.prompts?.doubleClickToSend ?? false),
   )
   const submitShortcut = useSettingsStore(
     (state) => state.settings.features?.prompts?.submitShortcut ?? "enter",
   )
   const promptQueueEnabled = useSettingsStore(
-    (state) => state.settings.features?.prompts?.promptQueue ?? false,
+    (state) => supportsPromptSubmit && (state.settings.features?.prompts?.promptQueue ?? false),
   )
   const quickQuoteEnabled = useSettingsStore(
     (state) => state.settings.features?.prompts?.quickQuoteEnabled ?? true,
@@ -1033,6 +1082,9 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   const [platformFilterOpen, setPlatformFilterOpen] = useState(false)
   const platformFilterButtonRef = useRef<HTMLButtonElement>(null)
   const [activeLibraryView, setActiveLibraryView] = useState<PromptLibraryView>("prompts")
+  useEffect(() => {
+    if (!supportsPromptSubmit) setActiveLibraryView("prompts")
+  }, [supportsPromptSubmit])
   const chains = usePromptChainsStore((state) => state.chains)
   const addChain = usePromptChainsStore((state) => state.addChain)
   const updateChain = usePromptChainsStore((state) => state.updateChain)
@@ -1052,6 +1104,10 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
 
   // 图标选择器弹窗状态
   const [showChainIconPicker, setShowChainIconPicker] = useState(false)
+
+  // 点击内置变量时插入到"直接输入"步骤的光标处：记住各步骤的文本框和最近聚焦的步骤
+  const inlineInputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map())
+  const lastInlineStepIdRef = useRef<string | null>(null)
 
   // 分类管理弹窗状态
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false)
@@ -1364,9 +1420,10 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     setPromptInputState({ show: true, title, defaultValue, onConfirm })
   }
 
+  // 一个提示词都没有时，新步骤直接用"直接输入"，不要求先去建提示词
   const createDefaultChainStep = (): PromptChainStep => ({
     id: `step_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-    mode: "prompt",
+    mode: prompts.length > 0 ? "prompt" : "inline",
     promptId: prompts[0]?.id || "",
     inlineContent: "",
     runMode: "enqueue",
@@ -1378,7 +1435,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     description: "",
     iconSvg: CHAIN_ICON_PRESETS[0]?.svg || "",
     showInSelectionPopover: true,
-    steps: prompts[0] ? [createDefaultChainStep()] : [],
+    steps: [createDefaultChainStep()],
     lastUsedAt: undefined,
   })
 
@@ -1452,6 +1509,32 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
           ),
         },
       }
+    })
+  }
+
+  const insertChainVariable = (token: string) => {
+    const inlineSteps = (chainEditorState.draft?.steps ?? []).filter(
+      (step) => step.mode === "inline",
+    )
+    const target =
+      inlineSteps.find((step) => step.id === lastInlineStepIdRef.current) ??
+      inlineSteps[inlineSteps.length - 1]
+    if (!target) {
+      showToast(t("chainInsertVariableNoTarget"), 2200)
+      return
+    }
+
+    const textarea = inlineInputRefs.current.get(target.id)
+    const content = target.inlineContent ?? ""
+    const start = textarea?.selectionStart ?? content.length
+    const end = textarea?.selectionEnd ?? content.length
+    updateChainStep(target.id, {
+      inlineContent: content.slice(0, start) + token + content.slice(end),
+    })
+    // 内容更新后把光标放到插入的变量之后
+    window.requestAnimationFrame(() => {
+      textarea?.focus()
+      textarea?.setSelectionRange(start + token.length, start + token.length)
     })
   }
 
@@ -1608,6 +1691,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     if (success) {
       manager.updateLastUsed(prompt.id)
       onPromptSelect?.(prompt)
+      onPromptUsed?.()
       showToast(`${t("inserted")}: ${prompt.title}`)
     } else {
       showToast(t("insertFailed"))
@@ -1615,6 +1699,10 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   }
 
   const doSend = async (prompt: Prompt, content: string) => {
+    if (!supportsPromptSubmit) {
+      await doInsert(prompt, content)
+      return
+    }
     const result = await sendOrQueuePrompt({
       adapter,
       manager,
@@ -1632,6 +1720,8 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     }
 
     manager.updateLastUsed(prompt.id)
+    // 内容已进入输入框或发送队列，发送失败时同样留在输入框里待用户处理
+    onPromptUsed?.()
 
     if (result.status === "send-failed") {
       showToast(t("promptSendFailed"))
@@ -2134,6 +2224,11 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
         return
       }
 
+      // 弹窗里展开的下拉（如 Chain 步骤的提示词选择器）自己处理 Esc，不要连带关掉整个弹窗
+      if (isEventFromEscapeLayer(e)) {
+        return
+      }
+
       e.preventDefault()
       e.stopPropagation()
       e.stopImmediatePropagation?.()
@@ -2277,16 +2372,20 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   const getChainStepTitles = (chain: PromptChain | ChainDraft): string[] =>
     chain.steps.map((step) => {
       if (step.mode === "inline" && step.inlineContent) {
-        // 内联模式：截取前 30 个字符作为标题
+        // 内联模式：截取前 30 个字符作为标题；截断点落在 {{变量}} 中间时丢掉残缺的变量，避免出现 "{{qu..."
         const text = step.inlineContent.trim().replace(/\s+/g, " ")
-        return text.length > 30 ? `${text.slice(0, 30)}...` : text
+        if (text.length <= 30) return text
+        return `${text
+          .slice(0, 30)
+          .replace(/\{\{[^}]*$/, "")
+          .trimEnd()}...`
       }
       return getPromptTitle(step.promptId)
     })
 
   const getChainExecutionPreview = (draft: ChainDraft | PromptChain): string[] => {
-    const exampleSelection = "Selected text from conversation"
-    const exampleQuote = "> Selected text from conversation"
+    const exampleSelection = t("chainPreviewSampleSelection")
+    const exampleQuote = `> ${exampleSelection}`
     const exampleValues: Record<string, string> = {
       selection: exampleSelection,
       quote: exampleQuote,
@@ -2370,15 +2469,6 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   }
 
   const renderChainsView = () => {
-    if (prompts.length === 0) {
-      return (
-        <div className="gh-chain-empty">
-          <div className="gh-chain-empty-title">{t("chainNoPrompts")}</div>
-          <div className="gh-chain-empty-description">{t("chainNoPromptsDescription")}</div>
-        </div>
-      )
-    }
-
     if (filteredChains.length === 0) {
       return (
         <>
@@ -2386,6 +2476,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
           <div className="gh-chain-empty">
             <div className="gh-chain-empty-title">{t("chainEmpty")}</div>
             <div className="gh-chain-empty-description">{t("chainEmptyDescription")}</div>
+            <div className="gh-chain-empty-description">{t("chainPopoverUsageHint")}</div>
             <Button
               variant="primary"
               size="sm"
@@ -2406,12 +2497,16 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
           const showInSelectionPopover = chain.showInSelectionPopover !== false
           const stepTitles = getChainStepTitles(chain)
           const flowText = stepTitles.length > 0 ? stepTitles.join(" → ") : t("chainNoSteps")
+          // 有描述时优先展示描述，没有再展示步骤摘要
+          const summaryText = chain.description?.trim() || flowText
+          const popoverToggleLabel = showInSelectionPopover
+            ? t("chainHideFromPopover")
+            : t("chainShowInPopover")
 
           return (
             <div
               key={chain.id}
               className={`gh-chain-card${draggedChainId === chain.id ? " dragging" : ""}`}
-              data-disabled={!showInSelectionPopover}
               onClick={() => openChainEditor(chain)}
               draggable
               onDragStart={(e) =>
@@ -2423,43 +2518,43 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
               <div className="gh-chain-card-main">
                 <div className="gh-chain-icon" data-enabled={showInSelectionPopover}>
                   {renderChainIcon(chain.iconSvg)}
-                  <span
-                    className="gh-chain-icon-status-dot"
-                    data-enabled={showInSelectionPopover}
-                  />
                 </div>
                 <div className="gh-chain-body">
                   <div className="gh-chain-title-row">
                     <span className="gh-chain-title">{chain.title}</span>
+                    {!showInSelectionPopover && (
+                      <span className="gh-chain-hidden-badge">{t("chainHiddenBadge")}</span>
+                    )}
                   </div>
-                  <Tooltip content={flowText} showOnlyWhenTruncated>
+                  <Tooltip content={summaryText} showOnlyWhenTruncated>
                     <div className="gh-chain-flow">
-                      <span className="gh-chain-meta-badge">{chain.steps.length}</span>
-                      <span className="gh-chain-flow-text">{flowText}</span>
+                      <span className="gh-chain-meta-badge">
+                        {t("chainStepCount", { count: String(chain.steps.length) })}
+                      </span>
+                      <span className="gh-chain-flow-text">{summaryText}</span>
                     </div>
                   </Tooltip>
                 </div>
               </div>
 
               <div className="gh-chain-card-actions">
-                <Tooltip
-                  content={
-                    showInSelectionPopover ? t("chainShownInPopover") : t("chainHiddenInPopover")
-                  }>
+                <Tooltip content={popoverToggleLabel}>
                   <button
                     className={`prompt-action-btn${showInSelectionPopover ? " active" : ""}`}
+                    aria-label={popoverToggleLabel}
                     onClick={(e) => {
                       e.stopPropagation()
                       updateChain(chain.id, {
                         showInSelectionPopover: !showInSelectionPopover,
                       })
                     }}>
-                    <CheckIcon size={15} />
+                    {showInSelectionPopover ? <EyeIcon size={15} /> : <EyeClosedIcon size={15} />}
                   </button>
                 </Tooltip>
-                <Tooltip content={t("copy")}>
+                <Tooltip content={t("chainDuplicate")}>
                   <button
                     className="prompt-action-btn"
+                    aria-label={t("chainDuplicate")}
                     onClick={(e) => {
                       e.stopPropagation()
                       const copy = duplicateChain(chain.id)
@@ -2471,6 +2566,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
                 <Tooltip content={t("delete")}>
                   <button
                     className="prompt-action-btn danger"
+                    aria-label={t("delete")}
                     onClick={(e) => {
                       e.stopPropagation()
                       showConfirm(t("confirmDelete"), t("chainDeleteConfirm"), () => {
@@ -2494,302 +2590,330 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
 
     const draft = chainEditorState.draft
     const variables = getChainVariables(draft)
+    const promptPickerOptions = prompts.map((prompt) => ({
+      value: prompt.id,
+      label: prompt.title,
+      description: prompt.category || undefined,
+      searchText: `${prompt.title} ${prompt.category ?? ""}`,
+    }))
 
-    return createPortal(
-      <>
+    // 弹窗外壳用共享的 DialogOverlay + .gh-dialog-frame，与「批量加入队列」同一套骨架；
+    // Esc 由本组件顶部的统一处理按弹窗层级依次关闭，这里不重复监听；
+    // 编辑器此前没有输入框按键守卫，步骤里的可搜索下拉靠 onKeyDown 处理方向键 / 回车 / Esc，保持原行为
+    return (
+      <DialogOverlay
+        onClose={closeChainEditor}
+        closeOnOverlayClick={false}
+        closeOnEscape={false}
+        editableKeyboardGuard={false}
+        dialogClassName="gh-dialog-frame gh-chain-editor"
+        dialogStyle={{ width: "min(680px, 92vw)", maxWidth: 680 }}
+        ariaLabel={draft.id ? t("chainEditorEditTitle") : t("chainEditorNewTitle")}>
         <style>{CHAIN_EDITOR_PORTAL_STYLES}</style>
-        <div
-          className="prompt-modal gh-interactive"
-          {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
-          style={{
-            position: "fixed",
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: "var(--gh-overlay-bg, rgba(0, 0, 0, 0.5))",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 2147483646,
-            animation: "fadeIn 0.2s",
-          }}>
-          <div
-            className="prompt-modal-content gh-chain-editor"
-            onClick={(e) => e.stopPropagation()}>
-            <div className="gh-chain-editor-header">
-              <div>
-                <div className="gh-chain-editor-title">
-                  {draft.id ? t("chainEditorEditTitle") : t("chainEditorNewTitle")}
-                </div>
-                <div className="gh-chain-editor-subtitle">{t("chainEditorSubtitle")}</div>
+        <div className="gh-dialog-frame-header">
+          <div>
+            <div className="gh-dialog-frame-title">
+              {draft.id ? t("chainEditorEditTitle") : t("chainEditorNewTitle")}
+            </div>
+            <div className="gh-dialog-frame-subtitle">{t("chainEditorSubtitle")}</div>
+          </div>
+          <button
+            className="gh-dialog-frame-close"
+            aria-label={t("close")}
+            onClick={closeChainEditor}>
+            <ClearIcon size={18} />
+          </button>
+        </div>
+
+        <div className="gh-dialog-frame-body gh-chain-editor-scroll">
+          {renderChainQueueGate("editor")}
+          {renderChainQuickQuoteGate("editor")}
+
+          <div className="gh-chain-form-grid">
+            <label className="gh-chain-field">
+              <span>{t("chainName")}</span>
+              <input
+                type="text"
+                value={draft.title}
+                onChange={(e) => updateChainDraft({ title: e.target.value })}
+                placeholder={t("chainNamePlaceholder")}
+              />
+            </label>
+
+            <label className="gh-chain-field">
+              <span>{t("chainDescription")}</span>
+              <input
+                type="text"
+                value={draft.description || ""}
+                onChange={(e) => updateChainDraft({ description: e.target.value })}
+                placeholder={t("chainDescriptionPlaceholder")}
+              />
+            </label>
+          </div>
+
+          <div className="gh-chain-field">
+            <span>{t("chainIconSvg")}</span>
+            <div className="gh-chain-icon-row">
+              <div className="gh-chain-icon-control-row">
+                {/* 当前选中的图标预览 */}
+                {draft.iconSvg ? (
+                  <div className="gh-chain-icon-preview">
+                    <SafeSvgMarkup className="gh-chain-icon-preview-svg" svg={draft.iconSvg} />
+                  </div>
+                ) : (
+                  <div className="gh-chain-icon-preview empty">{t("chainIconNotSelected")}</div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowChainIconPicker(true)}
+                  className="gh-chain-icon-select-btn">
+                  {t("chainIconSelect")}
+                </button>
               </div>
-              <button className="gh-chain-editor-close" onClick={closeChainEditor}>
-                <ClearIcon size={18} />
-              </button>
+
+              {/* 图标就是它在选区工具栏里的样子：开关与用法说明放在图标控件右侧，不单独占行 */}
+              <div className="gh-chain-visibility">
+                <label className="gh-chain-visibility-toggle">
+                  <input
+                    type="checkbox"
+                    checked={draft.showInSelectionPopover !== false}
+                    onChange={(e) => updateChainDraft({ showInSelectionPopover: e.target.checked })}
+                  />
+                  <span className="gh-chain-visibility-switch" aria-hidden="true" />
+                  <span className="gh-chain-visibility-toggle-text">{t("chainShowInPopover")}</span>
+                </label>
+                <div className="gh-chain-field-help">{t("chainPopoverUsageHint")}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="gh-chain-editor-section">
+            <div className="gh-chain-section-header">
+              <div>
+                <div className="gh-chain-section-title">{t("chainSteps")}</div>
+                <div className="gh-chain-section-subtitle">{t("chainStepsHelp")}</div>
+              </div>
             </div>
 
-            <div className="gh-chain-editor-scroll">
-              {renderChainQueueGate("editor")}
-              {renderChainQuickQuoteGate("editor")}
-
-              <div className="gh-chain-form-grid">
-                <label className="gh-chain-field">
-                  <span>{t("chainName")}</span>
-                  <input
-                    type="text"
-                    value={draft.title}
-                    onChange={(e) => updateChainDraft({ title: e.target.value })}
-                    placeholder={t("chainNamePlaceholder")}
-                  />
-                </label>
-
-                <label className="gh-chain-field">
-                  <span>{t("chainDescription")}</span>
-                  <input
-                    type="text"
-                    value={draft.description || ""}
-                    onChange={(e) => updateChainDraft({ description: e.target.value })}
-                    placeholder={t("chainDescriptionPlaceholder")}
-                  />
-                </label>
-              </div>
-
-              <div className="gh-chain-field">
-                <div className="gh-chain-icon-header">
-                  <span>{t("chainIconSvg")}</span>
-                  <label className="gh-chain-visibility-toggle">
-                    <input
-                      type="checkbox"
-                      checked={draft.showInSelectionPopover !== false}
-                      onChange={(e) =>
-                        updateChainDraft({ showInSelectionPopover: e.target.checked })
-                      }
-                    />
-                    <span className="gh-chain-visibility-switch" aria-hidden="true" />
-                    <span className="gh-chain-visibility-toggle-text">
-                      {t("chainShowInPopover")}
-                    </span>
-                  </label>
-                </div>
-                <div className="gh-chain-icon-control-row">
-                  {/* 当前选中的图标预览 */}
-                  {draft.iconSvg ? (
-                    <div className="gh-chain-icon-preview">
-                      <SafeSvgMarkup className="gh-chain-icon-preview-svg" svg={draft.iconSvg} />
-                      <span>{t("chainIconSelected")}</span>
+            <div className="gh-chain-step-list">
+              {draft.steps.length === 0 ? (
+                <div className="gh-chain-step-empty">{t("chainNoSteps")}</div>
+              ) : (
+                draft.steps.map((step, index) => (
+                  <div
+                    key={step.id}
+                    className={`gh-chain-step-row${chainEditorState.draggedStepId === step.id ? " dragging" : ""}`}
+                    draggable
+                    onDragStart={() => handleStepDragStart(step.id)}
+                    onDragOver={(e) => handleStepDragOver(e, step.id)}
+                    onDragEnd={handleStepDragEnd}>
+                    <div className="gh-chain-step-header-row">
+                      <Tooltip content={t("drag")}>
+                        <div className="gh-chain-step-drag-handle">
+                          <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor">
+                            <circle cx="6" cy="4" r="1.2" />
+                            <circle cx="10" cy="4" r="1.2" />
+                            <circle cx="6" cy="8" r="1.2" />
+                            <circle cx="10" cy="8" r="1.2" />
+                            <circle cx="6" cy="12" r="1.2" />
+                            <circle cx="10" cy="12" r="1.2" />
+                          </svg>
+                        </div>
+                      </Tooltip>
+                      <div className="gh-chain-step-index">{index + 1}</div>
+                      <div className="gh-chain-step-mode-switch">
+                        <button
+                          type="button"
+                          className={`gh-chain-step-mode-btn${step.mode !== "inline" ? " active" : ""}`}
+                          aria-pressed={step.mode !== "inline"}
+                          onClick={() =>
+                            updateChainStep(step.id, { mode: "prompt", inlineContent: "" })
+                          }>
+                          {t("chainStepModePrompt")}
+                        </button>
+                        <button
+                          type="button"
+                          className={`gh-chain-step-mode-btn${step.mode === "inline" ? " active" : ""}`}
+                          aria-pressed={step.mode === "inline"}
+                          onClick={() =>
+                            updateChainStep(step.id, { mode: "inline", promptId: "" })
+                          }>
+                          {t("chainStepModeInline")}
+                        </button>
+                      </div>
+                      <Tooltip content={t("delete")}>
+                        <button
+                          className="gh-chain-step-delete-btn"
+                          aria-label={t("delete")}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            removeChainStep(step.id)
+                          }}>
+                          <DeleteIcon size={14} />
+                        </button>
+                      </Tooltip>
                     </div>
-                  ) : (
-                    <div className="gh-chain-icon-preview empty">{t("chainIconNotSelected")}</div>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowChainIconPicker(true)}
-                    className="gh-chain-icon-select-btn">
-                    {t("chainIconSelect")}
-                  </button>
-                </div>
-              </div>
-
-              <div className="gh-chain-editor-section">
-                <div className="gh-chain-section-header">
-                  <div>
-                    <div className="gh-chain-section-title">{t("chainSteps")}</div>
-                    <div className="gh-chain-section-subtitle">{t("chainStepsHelp")}</div>
+                    <div className="gh-chain-step-input-row">
+                      {step.mode === "inline" ? (
+                        <textarea
+                          ref={(element) => {
+                            if (element) inlineInputRefs.current.set(step.id, element)
+                            else inlineInputRefs.current.delete(step.id)
+                          }}
+                          className="gh-chain-step-inline-input"
+                          value={step.inlineContent || ""}
+                          onFocus={() => {
+                            lastInlineStepIdRef.current = step.id
+                          }}
+                          onChange={(e) =>
+                            updateChainStep(step.id, { inlineContent: e.target.value })
+                          }
+                          placeholder={t("chainStepInlinePlaceholder")}
+                          rows={4}
+                        />
+                      ) : (
+                        <SelectDropdown
+                          buttonClassName="gh-chain-step-prompt-select"
+                          value={step.promptId}
+                          options={promptPickerOptions}
+                          placeholder={t("chainSelectPrompt")}
+                          ariaLabel={t("chainSelectPrompt")}
+                          searchable
+                          searchPlaceholder={t("queueBatchLibrarySearchPlaceholder")}
+                          onChange={(promptId) => updateChainStep(step.id, { promptId })}
+                        />
+                      )}
+                    </div>
                   </div>
-                  <Button variant="ghost" size="sm" onClick={addChainStep}>
-                    {t("chainAddStep")}
-                  </Button>
-                </div>
-
-                <div className="gh-chain-step-list">
-                  {draft.steps.length === 0 ? (
-                    <div className="gh-chain-step-empty">{t("chainNoSteps")}</div>
-                  ) : (
-                    draft.steps.map((step, index) => (
-                      <div
-                        key={step.id}
-                        className={`gh-chain-step-row${chainEditorState.draggedStepId === step.id ? " dragging" : ""}`}
-                        draggable
-                        onDragStart={() => handleStepDragStart(step.id)}
-                        onDragOver={(e) => handleStepDragOver(e, step.id)}
-                        onDragEnd={handleStepDragEnd}>
-                        <div className="gh-chain-step-header-row">
-                          <div className="gh-chain-step-drag-handle" title={t("drag")}>
-                            <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor">
-                              <circle cx="6" cy="4" r="1.2" />
-                              <circle cx="10" cy="4" r="1.2" />
-                              <circle cx="6" cy="8" r="1.2" />
-                              <circle cx="10" cy="8" r="1.2" />
-                              <circle cx="6" cy="12" r="1.2" />
-                              <circle cx="10" cy="12" r="1.2" />
-                            </svg>
-                          </div>
-                          <div className="gh-chain-step-index">{index + 1}</div>
-                          <div className="gh-chain-step-mode-switch">
-                            <button
-                              type="button"
-                              className={`gh-chain-step-mode-btn${step.mode !== "inline" ? " active" : ""}`}
-                              onClick={() =>
-                                updateChainStep(step.id, { mode: "prompt", inlineContent: "" })
-                              }>
-                              {t("chainStepModePrompt")}
-                            </button>
-                            <button
-                              type="button"
-                              className={`gh-chain-step-mode-btn${step.mode === "inline" ? " active" : ""}`}
-                              onClick={() =>
-                                updateChainStep(step.id, { mode: "inline", promptId: "" })
-                              }>
-                              {t("chainStepModeInline")}
-                            </button>
-                          </div>
-                          <Tooltip content={t("delete")}>
-                            <button
-                              className="gh-chain-step-delete-btn"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                removeChainStep(step.id)
-                              }}>
-                              <DeleteIcon size={14} />
-                            </button>
-                          </Tooltip>
-                        </div>
-                        <div className="gh-chain-step-input-row">
-                          {step.mode === "inline" ? (
-                            <textarea
-                              className="gh-chain-step-inline-input"
-                              value={step.inlineContent || ""}
-                              onChange={(e) =>
-                                updateChainStep(step.id, { inlineContent: e.target.value })
-                              }
-                              placeholder={t("chainStepInlinePlaceholder")}
-                              rows={4}
-                            />
-                          ) : (
-                            <select
-                              className="gh-chain-step-prompt-select"
-                              value={step.promptId}
-                              onChange={(e) =>
-                                updateChainStep(step.id, { promptId: e.target.value })
-                              }>
-                              <option value="">{t("chainSelectPrompt")}</option>
-                              {prompts.map((prompt) => (
-                                <option key={prompt.id} value={prompt.id}>
-                                  {prompt.title}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              <div className="gh-chain-editor-section">
-                <div className="gh-chain-section-title">{t("chainVariablesPreview")}</div>
-                <div className="gh-chain-variable-preview">
-                  <span className="gh-chain-variable-chip">{`{{selection}}`}</span>
-                  <span className="gh-chain-variable-chip">{`{{quote}}`}</span>
-                  {variables.length === 0 ? (
-                    <span className="gh-chain-variable-muted">{t("chainVariablesNone")}</span>
-                  ) : (
-                    variables.map((variable) => (
-                      <span key={variable.raw} className="gh-chain-variable-chip custom">
-                        {`{{${variable.raw}}}`}
-                      </span>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              {draft.steps.length > 0 && (
-                <div className="gh-chain-editor-section gh-chain-preview-section">
-                  <div className="gh-chain-section-header" style={{ marginBottom: 0 }}>
-                    <div className="gh-chain-section-title">{t("chainExecutionPreview")}</div>
-                    <button
-                      type="button"
-                      className="gh-chain-preview-toggle"
-                      onClick={() =>
-                        setChainEditorState((state) => ({
-                          ...state,
-                          showExecutionPreview: !state.showExecutionPreview,
-                        }))
-                      }>
-                      {chainEditorState.showExecutionPreview ? t("collapse") : t("expand")}
-                    </button>
-                  </div>
-                  {chainEditorState.showExecutionPreview && (
-                    <>
-                      <div className="gh-chain-preview-nav-float">
-                        <span className="gh-chain-preview-nav-label">{t("chainSteps")}</span>
-                        {draft.steps.map((step, idx) => {
-                          const title = getChainStepTitles(draft)[idx] || `Step ${idx + 1}`
-                          return (
-                            <Tooltip key={step.id} content={title}>
-                              <button
-                                type="button"
-                                className="gh-chain-preview-nav-btn"
-                                onClick={() => {
-                                  document
-                                    .getElementById(`chain-preview-step-${idx}`)
-                                    ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
-                                }}>
-                                <span className="nav-btn-num">{idx + 1}</span>
-                                <span className="nav-btn-title">{title}</span>
-                              </button>
-                            </Tooltip>
-                          )
-                        })}
-                      </div>
-                      <div className="gh-chain-preview-content">
-                        {getChainExecutionPreview(draft).map((content, index) => (
-                          <div
-                            key={index}
-                            id={`chain-preview-step-${index}`}
-                            className="gh-chain-preview-step">
-                            <div className="gh-chain-preview-step-header">
-                              <span className="gh-chain-preview-step-number">{index + 1}</span>
-                              <span className="gh-chain-preview-step-title">
-                                {getChainStepTitles(draft)[index] || t("chainStep")}
-                              </span>
-                            </div>
-                            <div
-                              className="gh-chain-preview-step-body"
-                              dangerouslySetInnerHTML={{
-                                __html: content
-                                  ? createSafeHTML(renderMarkdown(content))
-                                  : createSafeHTML(
-                                      `<span class="gh-chain-preview-empty">${t("chainStepContentEmpty")}</span>`,
-                                    ),
-                              }}
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
+                ))
               )}
             </div>
 
-            <div className="gh-chain-editor-footer">
-              <Button
-                variant="ghost"
-                onClick={closeChainEditor}
-                style={{ background: "var(--gh-hover, #f3f4f6)" }}>
-                {t("cancel")}
-              </Button>
-              <Button variant="primary" onClick={saveChainDraft}>
-                {draft.id ? t("save") : t("add")}
-              </Button>
+            <button type="button" className="gh-chain-add-step-btn" onClick={addChainStep}>
+              <span aria-hidden="true">+</span>
+              {t("chainAddStep")}
+            </button>
+          </div>
+
+          <div className="gh-chain-editor-section">
+            <div className="gh-chain-section-title">{t("chainVariablesPreview")}</div>
+            <div className="gh-chain-variable-group">
+              <span className="gh-chain-variable-label">{t("chainVariablesBuiltin")}</span>
+              <div className="gh-chain-variable-preview">
+                {/* mousedown 里阻止默认行为，点击插入时文本框不会失焦，光标位置才能保留 */}
+                {["{{selection}}", "{{quote}}"].map((token) => (
+                  <button
+                    key={token}
+                    type="button"
+                    className="gh-chain-variable-chip"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => insertChainVariable(token)}>
+                    {token}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="gh-chain-variable-group">
+              <span className="gh-chain-variable-label">{t("chainVariablesManual")}</span>
+              <div className="gh-chain-variable-preview">
+                {variables.length === 0 ? (
+                  <span className="gh-chain-variable-muted">{t("chainVariablesNone")}</span>
+                ) : (
+                  variables.map((variable) => (
+                    <span key={variable.raw} className="gh-chain-variable-chip custom">
+                      {`{{${variable.raw}}}`}
+                    </span>
+                  ))
+                )}
+              </div>
             </div>
           </div>
+
+          {draft.steps.length > 0 && (
+            <div className="gh-chain-editor-section gh-chain-preview-section">
+              <div className="gh-chain-section-header" style={{ marginBottom: 0 }}>
+                <div className="gh-chain-section-title">{t("chainExecutionPreview")}</div>
+                <button
+                  type="button"
+                  className="gh-chain-preview-toggle"
+                  onClick={() =>
+                    setChainEditorState((state) => ({
+                      ...state,
+                      showExecutionPreview: !state.showExecutionPreview,
+                    }))
+                  }>
+                  {chainEditorState.showExecutionPreview ? t("collapse") : t("expand")}
+                </button>
+              </div>
+              {chainEditorState.showExecutionPreview && (
+                <>
+                  {/* 只有一步时，导航与下方步骤卡的标题完全重复，不显示 */}
+                  {draft.steps.length > 1 && (
+                    <div className="gh-chain-preview-nav-float">
+                      <span className="gh-chain-preview-nav-label">{t("chainSteps")}</span>
+                      {draft.steps.map((step, idx) => {
+                        const title =
+                          getChainStepTitles(draft)[idx] || `${t("chainStep")} ${idx + 1}`
+                        return (
+                          <Tooltip key={step.id} content={title}>
+                            <button
+                              type="button"
+                              className="gh-chain-preview-nav-btn"
+                              onClick={() => {
+                                document
+                                  .getElementById(`chain-preview-step-${idx}`)
+                                  ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+                              }}>
+                              <span className="nav-btn-num">{idx + 1}</span>
+                              <span className="nav-btn-title">{title}</span>
+                            </button>
+                          </Tooltip>
+                        )
+                      })}
+                    </div>
+                  )}
+                  <div className="gh-chain-preview-content">
+                    {getChainExecutionPreview(draft).map((content, index) => (
+                      <div
+                        key={index}
+                        id={`chain-preview-step-${index}`}
+                        className="gh-chain-preview-step">
+                        <div className="gh-chain-preview-step-header">
+                          <span className="gh-chain-preview-step-number">{index + 1}</span>
+                          <span className="gh-chain-preview-step-title">
+                            {draft.steps[index]?.mode === "inline"
+                              ? t("chainStepModeInline")
+                              : getChainStepTitles(draft)[index] || t("chainStep")}
+                          </span>
+                        </div>
+                        <div
+                          className="gh-chain-preview-step-body"
+                          dangerouslySetInnerHTML={{
+                            __html: content
+                              ? createSafeHTML(renderMarkdown(content))
+                              : createSafeHTML(
+                                  `<span class="gh-chain-preview-empty">${t("chainStepContentEmpty")}</span>`,
+                                ),
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
-      </>,
-      document.body,
+
+        <div className="gh-dialog-frame-footer">
+          <Button variant="secondary" onClick={closeChainEditor}>
+            {t("cancel")}
+          </Button>
+          <Button variant="primary" onClick={saveChainDraft}>
+            {draft.id ? t("save") : t("add")}
+          </Button>
+        </div>
+      </DialogOverlay>
     )
   }
 
@@ -2813,110 +2937,114 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     if (!isCategoryModalOpen) return null
 
     return createPortal(
-      <div
-        className="prompt-modal gh-interactive"
-        {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
-        style={{
-          position: "fixed",
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          background: "var(--gh-overlay-bg)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          zIndex: 2147483646,
-          animation: "fadeIn 0.2s",
-        }}>
+      <>
+        <style>{CATEGORY_MODAL_PORTAL_STYLES}</style>
         <div
-          onClick={(e) => e.stopPropagation()}
+          className="prompt-modal gh-interactive"
+          {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
           style={{
-            background: "var(--gh-bg, white)",
-            borderRadius: "12px",
-            width: "90%",
-            maxWidth: "400px",
-            padding: "24px",
-            animation: "slideUp 0.3s",
-            boxShadow: "var(--gh-shadow-lg, 0 20px 50px rgba(0,0,0,0.3))",
+            position: "fixed",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            background: "var(--gh-overlay-bg)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 2147483646,
+            animation: "fadeIn 0.2s",
           }}>
           <div
+            onClick={(e) => e.stopPropagation()}
             style={{
-              fontSize: "18px",
-              fontWeight: 600,
-              marginBottom: "20px",
-              color: "var(--gh-text, #1f2937)",
+              background: "var(--gh-bg, white)",
+              borderRadius: "12px",
+              width: "90%",
+              maxWidth: "400px",
+              padding: "24px",
+              animation: "slideUp 0.3s",
+              boxShadow: "var(--gh-shadow-lg, 0 20px 50px rgba(0,0,0,0.3))",
             }}>
-            {t("categoryManage")}
-          </div>
+            <div
+              style={{
+                fontSize: "15px",
+                fontWeight: 600,
+                marginBottom: "16px",
+                color: "var(--gh-text, #1f2937)",
+              }}>
+              {t("categoryManage")}
+            </div>
 
-          <div style={{ maxHeight: "300px", overflowY: "auto" }}>
-            {categories.length === 0 ? (
-              <div
-                style={{
-                  textAlign: "center",
-                  color: "var(--gh-text-tertiary, #9ca3af)",
-                  padding: "20px",
-                }}>
-                {t("categoryEmpty")}
-              </div>
-            ) : (
-              categories.map((cat) => {
-                const count = prompts.filter((p) => p.category === cat).length
-                return (
-                  <div
-                    key={cat}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      padding: "10px 0",
-                      borderBottom: "1px solid var(--gh-border, #e5e7eb)",
-                    }}>
-                    <div>
-                      <div style={{ fontWeight: 500, color: "var(--gh-text, #374151)" }}>{cat}</div>
-                      <div style={{ fontSize: "12px", color: "var(--gh-text-tertiary, #9ca3af)" }}>
-                        {count} {t("promptCountSuffix")}
+            <div style={{ maxHeight: "300px", overflowY: "auto" }}>
+              {categories.length === 0 ? (
+                <div
+                  style={{
+                    textAlign: "center",
+                    color: "var(--gh-text-tertiary, #8d94a1)",
+                    padding: "20px",
+                  }}>
+                  {t("categoryEmpty")}
+                </div>
+              ) : (
+                categories.map((cat) => {
+                  const count = prompts.filter((p) => p.category === cat).length
+                  return (
+                    <div
+                      key={cat}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        padding: "10px 0",
+                        borderBottom: "1px solid var(--gh-border, #e5e7eb)",
+                      }}>
+                      <div>
+                        <div style={{ fontWeight: 500, color: "var(--gh-text, #374151)" }}>
+                          {cat}
+                        </div>
+                        <div
+                          style={{ fontSize: "12px", color: "var(--gh-text-tertiary, #8d94a1)" }}>
+                          {count} {t("promptCountSuffix")}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", gap: "2px" }}>
+                        <Tooltip content={t("rename")}>
+                          <button
+                            type="button"
+                            className="gh-prompt-category-manage-btn"
+                            aria-label={t("rename")}
+                            onClick={(e) => handleRenameCategory(cat, e)}>
+                            <EditIcon size={14} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip content={t("delete")}>
+                          <button
+                            type="button"
+                            className="gh-prompt-category-manage-btn danger"
+                            aria-label={t("delete")}
+                            onClick={(e) => handleDeleteCategory(cat, e)}>
+                            <ClearIcon size={18} />
+                          </button>
+                        </Tooltip>
                       </div>
                     </div>
-                    <div style={{ display: "flex", gap: "8px" }}>
-                      <Tooltip content={t("rename")}>
-                        <Button
-                          size="sm"
-                          onClick={(e) => handleRenameCategory(cat, e)}
-                          style={{ color: "var(--gh-primary, #4285f4)" }}>
-                          {t("rename")}
-                        </Button>
-                      </Tooltip>
-                      <Tooltip content={t("delete")}>
-                        <Button
-                          size="sm"
-                          onClick={(e) => handleDeleteCategory(cat, e)}
-                          style={{
-                            border: "1px solid var(--gh-border-danger, #fecaca)",
-                            background: "var(--gh-bg-danger, #fef2f2)",
-                            color: "var(--gh-text-danger, #ef4444)",
-                          }}>
-                          {t("delete")}
-                        </Button>
-                      </Tooltip>
-                    </div>
-                  </div>
-                )
-              })
-            )}
-          </div>
+                  )
+                })
+              )}
+            </div>
 
-          <div style={{ marginTop: "20px", display: "flex", justifyContent: "flex-end" }}>
-            <Button
-              variant="ghost"
-              onClick={closeCategoryModal}
-              style={{ background: "var(--gh-hover, #f3f4f6)" }}>
-              {t("close")}
-            </Button>
+            <div style={{ marginTop: "20px", display: "flex", justifyContent: "flex-end" }}>
+              <Button
+                variant="ghost"
+                onClick={closeCategoryModal}
+                style={{ background: "var(--gh-hover, #f3f4f6)" }}>
+                {t("close")}
+              </Button>
+            </div>
           </div>
         </div>
-      </div>,
+      </>,
       document.body,
     )
   }
@@ -2929,8 +3057,6 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       previewRef={modalPreviewRef}
       onClose={closePreviewModal}
       currentPlatformId={currentPlatform?.id}
-      getCategoryColorIndex={getCategoryColorIndex}
-      getResolvedCategoryColor={getResolvedCategoryColor}
     />
   )
 
@@ -2950,7 +3076,11 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       className="gh-prompts-tab"
       style={{ display: "flex", flexDirection: "column", height: "100%" }}>
       {/* 搜索栏 + 操作按钮 */}
-      <div className="gh-panel-tool-stack gh-prompts-tool-stack">
+      {/* has-category-bar：提示词视图下有 chips 行自带底线，搜索行的分隔线可去掉；Chains 视图保留底线 */}
+      <div
+        className={`gh-panel-tool-stack gh-prompts-tool-stack ${
+          activeLibraryView === "prompts" ? "has-category-bar" : ""
+        }`}>
         <div className="gh-panel-toolbar">
           <div className="gh-prompt-library-switch" role="tablist">
             <button
@@ -2962,15 +3092,17 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
               onClick={() => setActiveLibraryView("prompts")}>
               {t("promptsViewPrompts")}
             </button>
-            <button
-              type="button"
-              role="tab"
-              className="gh-prompt-library-switch-btn"
-              data-active={activeLibraryView === "chains"}
-              aria-selected={activeLibraryView === "chains"}
-              onClick={() => setActiveLibraryView("chains")}>
-              {t("promptsViewChains")}
-            </button>
+            {supportsPromptSubmit && (
+              <button
+                type="button"
+                role="tab"
+                className="gh-prompt-library-switch-btn"
+                data-active={activeLibraryView === "chains"}
+                aria-selected={activeLibraryView === "chains"}
+                onClick={() => setActiveLibraryView("chains")}>
+                {t("promptsViewChains")}
+              </button>
+            )}
           </div>
           <div className="gh-panel-search">
             <span className="gh-panel-search-icon" aria-hidden="true">
@@ -3078,64 +3210,25 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
                 e.currentTarget.scrollLeft += e.deltaY
               }
             }}>
-            <span
-              onClick={() => setSelectedCategory(VIRTUAL_CATEGORY.ALL)}
-              style={{
-                padding: "4px 10px",
-                background:
-                  selectedCategory === VIRTUAL_CATEGORY.ALL
-                    ? "var(--gh-primary, #4285f4)"
-                    : "var(--gh-hover, #f3f4f6)",
-                borderRadius: "12px",
-                fontSize: "12px",
-                color:
-                  selectedCategory === VIRTUAL_CATEGORY.ALL
-                    ? "var(--gh-text-on-primary, #ffffff)"
-                    : "var(--gh-text-secondary, #6b7280)",
-                cursor: "pointer",
-                flexShrink: 0,
-                border:
-                  selectedCategory === VIRTUAL_CATEGORY.ALL
-                    ? "1px solid var(--gh-primary, #4285f4)"
-                    : "1px solid transparent",
-              }}>
+            <button
+              type="button"
+              className={`gh-prompt-category-chip ${selectedCategory === VIRTUAL_CATEGORY.ALL ? "is-active" : ""}`}
+              aria-pressed={selectedCategory === VIRTUAL_CATEGORY.ALL}
+              onClick={() => setSelectedCategory(VIRTUAL_CATEGORY.ALL)}>
               {t("allCategory")}
-            </span>
+            </button>
 
-            {categories.map((cat) => {
-              const colorIndex = getCategoryColorIndex(cat)
-              return (
-                <Tooltip key={cat} content={cat} showOnlyWhenTruncated>
-                  <span
-                    onClick={() => setSelectedCategory(cat)}
-                    style={{
-                      padding: "4px 10px",
-                      background:
-                        selectedCategory === cat
-                          ? "var(--gh-primary, #4285f4)"
-                          : `var(--gh-category-${colorIndex})`,
-                      borderRadius: "12px",
-                      fontSize: "12px",
-                      color:
-                        selectedCategory === cat
-                          ? "var(--gh-text-on-primary, #ffffff)"
-                          : "var(--gh-text-secondary, #6b7280)",
-                      cursor: "pointer",
-                      flexShrink: 0,
-                      border:
-                        selectedCategory === cat
-                          ? "1px solid var(--gh-primary, #4285f4)"
-                          : "1px solid transparent",
-                      maxWidth: "120px",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}>
-                    {cat}
-                  </span>
-                </Tooltip>
-              )
-            })}
+            {categories.map((cat) => (
+              <Tooltip key={cat} content={cat} showOnlyWhenTruncated>
+                <button
+                  type="button"
+                  className={`gh-prompt-category-chip ${selectedCategory === cat ? "is-active" : ""}`}
+                  aria-pressed={selectedCategory === cat}
+                  onClick={() => setSelectedCategory(cat)}>
+                  {cat}
+                </button>
+              </Tooltip>
+            ))}
           </div>
 
           {/* 右侧固定：最近使用 + 管理（仅图标） */}
@@ -3143,8 +3236,8 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
             style={{
               display: "flex",
               alignItems: "center",
-              gap: "4px",
-              padding: "6px 8px",
+              gap: "2px",
+              padding: "4px 6px",
               flexShrink: 0,
               borderLeft: "1px solid var(--gh-border, #e5e7eb)",
             }}>
@@ -3158,11 +3251,11 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
                   aria-label={platformFilterAccessibleLabel}
                   aria-haspopup="dialog"
                   aria-expanded={platformFilterOpen}
-                  className="gh-prompt-platform-filter-btn">
+                  className="gh-panel-icon-btn gh-prompt-platform-filter-btn">
                   {selectedPlatform ? (
                     <PlatformIcon platform={selectedPlatform} size={16} />
                   ) : (
-                    <GlobeIcon size={14} />
+                    <GlobeIcon size={16} />
                   )}
                 </button>
               </Tooltip>
@@ -3181,8 +3274,9 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
                     alignItems: "center",
                     justifyContent: "center",
                     borderRadius: "999px",
-                    background: "var(--gh-danger, #ef4444)",
-                    color: "white",
+                    // 自定义筛选只是提示数量，不是错误状态，用主色而非危险红
+                    background: "var(--gh-primary, #4285f4)",
+                    color: "var(--gh-text-on-primary, #ffffff)",
                     fontSize: "9px",
                     fontWeight: 700,
                     lineHeight: 1,
@@ -3335,48 +3429,23 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
             </div>
             {/* ⭐ 最近使用（仅图标） */}
             <Tooltip content={t("promptRecentUsed")}>
-              <span
-                onClick={() => setSelectedCategory(VIRTUAL_CATEGORY.RECENT)}
-                style={{
-                  padding: "3px 6px",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  lineHeight: 1,
-                  background:
-                    selectedCategory === VIRTUAL_CATEGORY.RECENT
-                      ? "var(--gh-primary, #4285f4)"
-                      : "var(--gh-hover, #f3f4f6)",
-                  borderRadius: "10px",
-                  color:
-                    selectedCategory === VIRTUAL_CATEGORY.RECENT
-                      ? "var(--gh-text-on-primary, #ffffff)"
-                      : "var(--gh-text-secondary, #6b7280)",
-                  cursor: "pointer",
-                  border:
-                    selectedCategory === VIRTUAL_CATEGORY.RECENT
-                      ? "1px solid var(--gh-primary, #4285f4)"
-                      : "1px solid transparent",
-                }}>
-                <TimeIcon size={14} />
-              </span>
+              <button
+                type="button"
+                className={`gh-panel-icon-btn ${selectedCategory === VIRTUAL_CATEGORY.RECENT ? "active-subtle" : ""}`}
+                aria-label={t("promptRecentUsed")}
+                aria-pressed={selectedCategory === VIRTUAL_CATEGORY.RECENT}
+                onClick={() => setSelectedCategory(VIRTUAL_CATEGORY.RECENT)}>
+                <TimeIcon size={16} />
+              </button>
             </Tooltip>
             {categories.length > 0 && (
               <Tooltip content={t("manageCategory")}>
                 <button
-                  onClick={() => setIsCategoryModalOpen(true)}
-                  style={{
-                    padding: "3px 6px",
-                    background: "transparent",
-                    border: "1px dashed var(--gh-border, #d1d5db)",
-                    borderRadius: "10px",
-                    color: "var(--gh-text-secondary, #9ca3af)",
-                    cursor: "pointer",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}>
-                  <SettingsIcon size={13} />
+                  type="button"
+                  className="gh-panel-icon-btn"
+                  aria-label={t("manageCategory")}
+                  onClick={() => setIsCategoryModalOpen(true)}>
+                  <SettingsIcon size={16} />
                 </button>
               </Tooltip>
             )}
@@ -3395,7 +3464,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
             style={{
               textAlign: "center",
               padding: "40px 20px",
-              color: "var(--gh-text-tertiary, #9ca3af)",
+              color: "var(--gh-text-tertiary, #8d94a1)",
               fontSize: "14px",
             }}>
             {t("promptsEmpty")}
@@ -3467,14 +3536,9 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
                       <Tooltip
                         content={cardVariables.map((v) => `{{${v.raw}}}`).join(", ")}
                         triggerStyle={{ flexShrink: 0, marginLeft: "6px" }}>
-                        <span
-                          style={{
-                            fontSize: "12px",
-                            color: "var(--gh-text-tertiary, #9ca3af)",
-                            fontFamily: "monospace",
-                            whiteSpace: "nowrap",
-                          }}>
-                          {`{{×${cardVariables.length}}}`}
+                        <span className="gh-prompt-variable-badge">
+                          <VariableIcon size={11} />
+                          {cardVariables.length}
                         </span>
                       </Tooltip>
                     )}
@@ -3557,8 +3621,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
                         setPromptActionMenu({ prompt: p, anchorEl: e.currentTarget })
                       }}
                       className="prompt-action-btn"
-                      aria-label={t("more")}
-                      title={t("more")}>
+                      aria-label={t("more")}>
                       <MoreHorizontalIcon size={16} />
                     </button>
                   </Tooltip>
@@ -3650,26 +3713,30 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       )}
       {promptActionMenu && (
         <ContextMenu anchorEl={promptActionMenu.anchorEl} onClose={closePromptActionMenu}>
-          <MenuButton
-            onClick={() => {
-              doEnqueuePrompt(promptActionMenu.prompt)
-              closePromptActionMenu()
-            }}>
-            <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <AddToQueueIcon size={14} />
-              <span>{t("promptAddToQueue")}</span>
-            </span>
-          </MenuButton>
-          <MenuButton
-            onClick={() => {
-              doEnqueuePrompt(promptActionMenu.prompt, true)
-              closePromptActionMenu()
-            }}>
-            <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <SplitLinesToQueueIcon size={14} />
-              <span>{t("promptSplitLinesToQueue")}</span>
-            </span>
-          </MenuButton>
+          {supportsPromptSubmit && (
+            <MenuButton
+              onClick={() => {
+                doEnqueuePrompt(promptActionMenu.prompt)
+                closePromptActionMenu()
+              }}>
+              <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <AddToQueueIcon size={14} />
+                <span>{t("promptAddToQueue")}</span>
+              </span>
+            </MenuButton>
+          )}
+          {supportsPromptSubmit && (
+            <MenuButton
+              onClick={() => {
+                doEnqueuePrompt(promptActionMenu.prompt, true)
+                closePromptActionMenu()
+              }}>
+              <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <SplitLinesToQueueIcon size={14} />
+                <span>{t("promptSplitLinesToQueue")}</span>
+              </span>
+            </MenuButton>
+          )}
           {promptMoveTargets.previous && (
             <MenuButton
               onClick={() => {

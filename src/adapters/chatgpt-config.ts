@@ -83,7 +83,7 @@ export interface ChatGPTSiteConfig extends BuiltinSiteConfig {
   networkMonitor: NetworkMonitorConfig
   modelSwitcher: Omit<ModelSwitcherConfig, "targetModelKeyword">
   export: ExportConfig
-  widthSelectors: Omit<WidthSelectorConfig, "transformValue">[]
+  widthSelectors: WidthSelectorConfig[]
   zenMode: ZenModeConfig
   cleanMode: ZenModeConfig
   mermaidSupport: NonNullable<BuiltinSiteConfig["mermaidSupport"]>
@@ -93,7 +93,7 @@ export interface ChatGPTSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const CHATGPT_CONFIG_VERSION = 8
+export const CHATGPT_CONFIG_VERSION = 10
 
 export const CHATGPT_NEW_UX_SCOPE =
   'main[data-app-shell-main-surface]:has([data-app-action-timeline-scroll], [data-thread-user-message-navigation-content="true"])'
@@ -101,6 +101,8 @@ export const CHATGPT_HOME_COMPOSER_SELECTOR =
   'form[data-composer-placement="home"]:is([data-chatgpt-composer], [data-thread-find-composer="true"])'
 export const CHATGPT_HOME_UX_SCOPE = `main[data-app-shell-main-surface]:has(${CHATGPT_HOME_COMPOSER_SELECTOR})`
 export const CHATGPT_PAGE_WIDTH_SCOPE = `:is(${CHATGPT_NEW_UX_SCOPE}, ${CHATGPT_HOME_UX_SCOPE})`
+// 作用域不增加优先级，让新版布局规则仍能覆盖通用宽度规则。
+const CHATGPT_LEGACY_WIDTH_SCOPE = `:where(#thread, ${CHATGPT_PAGE_WIDTH_SCOPE})`
 // Normalize local width owners after broad legacy rules, which also affect nested rows and their margins.
 export const CHATGPT_NEW_UX_WIDTH_SELECTORS: Omit<WidthSelectorConfig, "transformValue">[] = [
   {
@@ -133,6 +135,18 @@ export const CHATGPT_NEW_UX_WIDTH_SELECTORS: Omit<WidthSelectorConfig, "transfor
       "width: 100% !important; min-width: 0 !important; margin-left: auto !important; margin-right: auto !important;",
   },
 ]
+
+// ChatGPT DIL 表格用继承的 --thread-content-max-width 计算表格宽度（min(100cqw, var(...))）。
+// 宽度规则把容器上的该变量改成 100% 后会把表格拉满 container query 容器（issue #1037）。
+// 这里把表格组件上的变量钉回目标内容列宽：px 目标（面板避让）原样使用；
+// % 目标（页面宽度）换算成 cqw，等价于内容列相对 container 的百分比，避免百分比
+// 在表格包含块上形成循环依赖。
+export const CHATGPT_DIL_TABLE_WIDTH_SELECTOR: WidthSelectorConfig = {
+  selector: `${CHATGPT_PAGE_WIDTH_SCOPE} [data-d-component="table"][data-d-column-sizing="auto"]`,
+  property: "--thread-content-max-width",
+  transformValue: (value) => value.replace(/%$/, "cqw"),
+  noCenter: true,
+}
 
 const createChatGPTConfig = (): ChatGPTSiteConfig => {
   // 消息单元选择器：
@@ -300,23 +314,30 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
       useShadowDOM: false,
     },
     widthSelectors: [
+      // 只修改对话/输入区；设置页也复用了 thread 宽度变量，不能全局匹配。
       // [LEGACY-CHATGPT-V1]: 旧版宽度限制
-      { selector: '[class*="thread-content-max-width"]', property: "max-width" },
-      { selector: '[style*="--thread-content-max-width"]', property: "max-width" },
+      {
+        selector: `${CHATGPT_LEGACY_WIDTH_SCOPE} [class*="thread-content-max-width"]`,
+        property: "max-width",
+      },
+      {
+        selector: `${CHATGPT_LEGACY_WIDTH_SCOPE} [style*="--thread-content-max-width"]`,
+        property: "max-width",
+      },
       // [CHATGPT-APP-SHELL]: 新版 Tailwind 变量类
       {
         // [CHATGPT-TURN-KEY]: 响应式宽度变量挂在外层容器上
-        selector: '[class*="--thread-content-responsive-max-width:"]',
+        selector: `${CHATGPT_LEGACY_WIDTH_SCOPE} [class*="--thread-content-responsive-max-width:"]`,
         property: "max-width",
         extraCss: "--thread-content-responsive-max-width: 100% !important;",
       },
       {
-        selector: '[class*="--thread-content-max-width:"]',
+        selector: `${CHATGPT_LEGACY_WIDTH_SCOPE} [class*="--thread-content-max-width:"]`,
         property: "max-width",
         extraCss: "--thread-content-max-width: 100% !important;",
       },
       {
-        selector: '[class*="--thread-body-max-width:"]',
+        selector: `${CHATGPT_LEGACY_WIDTH_SCOPE} [class*="--thread-body-max-width:"]`,
         property: "max-width",
         extraCss: "--thread-body-max-width: 100% !important;",
       },
@@ -331,6 +352,7 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
         extraCss: "max-width: calc(100vw - 32px) !important; min-width: 0 !important;",
       },
       ...CHATGPT_NEW_UX_WIDTH_SELECTORS,
+      CHATGPT_DIL_TABLE_WIDTH_SELECTOR,
     ],
     zenMode: {
       hide: [
@@ -412,10 +434,8 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
       // [CHATGPT-APP-SHELL] main[data-app-shell-main-surface], main
       panelScope: "main#main, main[data-app-shell-main-surface], main",
       panelObstacle: [[deepResearchIframe, "#stage-slideover-sidebar"].join(", ")],
-      panelThreadContentWidth:
-        '#thread [class*="thread-content-max-width"]:not(:has(form[data-type="unified-composer"])), [data-app-shell-main-surface] [class*="--thread-content-max-width:"]',
-      panelThreadLegacyWidth:
-        '#thread [style*="--thread-content-max-width"]:not(:has(form[data-type="unified-composer"])), [data-app-shell-main-surface] [class*="--thread-body-max-width:"]',
+      panelThreadContentWidth: `#thread [class*="thread-content-max-width"]:not(:has(form[data-type="unified-composer"])), ${CHATGPT_NEW_UX_SCOPE} [class*="--thread-content-max-width:"]`,
+      panelThreadLegacyWidth: `#thread [style*="--thread-content-max-width"]:not(:has(form[data-type="unified-composer"])), ${CHATGPT_NEW_UX_SCOPE} [class*="--thread-body-max-width:"]`,
       panelComposerFormWidth:
         'main#main form[data-type="unified-composer"], form[data-chatgpt-composer], form[data-thread-find-composer="true"]',
       panelLibraryComposerFormWidth: libraryComposerForm,

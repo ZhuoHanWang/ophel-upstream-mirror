@@ -3,6 +3,7 @@
  */
 import type React from "react"
 
+import type { SitePackCapability } from "~adapters/feature-capabilities"
 import {
   AnchorIcon,
   ConversationIcon,
@@ -30,6 +31,75 @@ export const TAB_IDS = {
 
 export type TabId = (typeof TAB_IDS)[keyof typeof TAB_IDS]
 
+/** 面板 Tab 与站点功能能力的唯一映射，面板与设置页共用。 */
+const PANEL_TAB_CAPABILITY_REQUIREMENTS: Record<TabId, SitePackCapability> = {
+  [TAB_IDS.PROMPTS]: "prompt-insert",
+  [TAB_IDS.CONVERSATIONS]: "conversation-list",
+  [TAB_IDS.OUTLINE]: "outline",
+}
+
+/**
+ * 判断面板 Tab 在当前站点是否可用。
+ *
+ * conversation-list 缺失时入口始终隐藏；其他能力仍仅在 strictCapabilities
+ * 站点统一门控，避免改变既有内置站点的快捷按钮、快捷键和核心模块行为。
+ */
+export function isPanelTabAvailable(
+  tabId: TabId,
+  capabilities: ReadonlySet<SitePackCapability>,
+  enforceAllCapabilities: boolean,
+): boolean {
+  const requiredCapability = PANEL_TAB_CAPABILITY_REQUIREMENTS[tabId]
+  if (!requiredCapability) return true
+  if (requiredCapability === "conversation-list") return capabilities.has(requiredCapability)
+  return !enforceAllCapabilities || capabilities.has(requiredCapability)
+}
+
+interface PanelTabFeatureState {
+  prompts?: { enabled?: boolean }
+  conversations?: { enabled?: boolean }
+  outline?: { enabled?: boolean }
+}
+
+/**
+ * 按配置顺序和当前站点能力，返回面板实际可见的 Tab。
+ * capabilities 为空表示没有当前站点上下文（如独立 Options 页），此时只应用功能开关。
+ */
+export function getVisiblePanelTabIds(
+  order: readonly string[],
+  features: PanelTabFeatureState | undefined,
+  capabilities: ReadonlySet<SitePackCapability> | undefined,
+  enforceAllCapabilities: boolean,
+): TabId[] {
+  return order.filter((tabId): tabId is TabId => {
+    if (!Object.prototype.hasOwnProperty.call(PANEL_TAB_CAPABILITY_REQUIREMENTS, tabId)) {
+      return false
+    }
+
+    const resolvedTabId = tabId as TabId
+    if (resolvedTabId === TAB_IDS.PROMPTS && features?.prompts?.enabled === false) {
+      return false
+    }
+    if (resolvedTabId === TAB_IDS.CONVERSATIONS && features?.conversations?.enabled === false) {
+      return false
+    }
+    if (resolvedTabId === TAB_IDS.OUTLINE && features?.outline?.enabled === false) {
+      return false
+    }
+
+    return !capabilities || isPanelTabAvailable(resolvedTabId, capabilities, enforceAllCapabilities)
+  })
+}
+
+// ==================== 输入方式与窄屏 ====================
+// 触屏为主要输入：没有悬停、指针粗。悬停展开、拖拽吸附等鼠标交互在这里要换成点按
+export const TOUCH_INPUT_MEDIA_QUERY = "(hover: none) and (pointer: coarse)"
+// 触屏下面板改为侧边抽屉的视口上限；与页面避让的最小视口宽度（768px）一致，
+// 窄于此页面无法为面板让位，面板只能临时盖在页面上
+export const PANEL_DRAWER_MEDIA_QUERY = "(max-width: 767px)"
+// 设置弹窗与 Options 页改为全屏单栏、两级导航的视口上限
+export const SETTINGS_COMPACT_MEDIA_QUERY = "(max-width: 640px)"
+
 // ==================== Settings Navigation IDs ====================
 export const NAV_IDS = {
   GENERAL: "general",
@@ -37,15 +107,17 @@ export const NAV_IDS = {
   FEATURES: "features",
   SITE_SETTINGS: "siteSettings",
   SITE_PACKS: "sitePacks",
-  GLOBAL_SEARCH: "globalSearch",
   SHORTCUTS: "shortcuts",
   BACKUP: "backup",
-  PERMISSIONS: "permissions",
   ABOUT: "about",
 } as const
 
 // 关于页“赞助支持”区块的定位 ID，供设置导航的滚动/高亮机制使用
 export const ABOUT_SPONSOR_SETTING_ID = "about-sponsor"
+
+// 适配中心「已安装」列表中单个包卡片的定位 ID，供深链滚动/高亮机制使用
+export const sitePackInstalledSettingId = (packId: string): string =>
+  `site-pack-installed-${packId}`
 
 // ==================== Features Page Tab IDs ====================
 export const FEATURES_TAB_IDS = {
@@ -56,6 +128,7 @@ export const FEATURES_TAB_IDS = {
   REMINDER: "reminder",
   CONTENT: "content",
   READING_HISTORY: "readingHistory",
+  GLOBAL_SEARCH: "globalSearch",
   TOOLBOX: "toolbox",
 } as const
 
@@ -73,17 +146,11 @@ export const APPEARANCE_TAB_IDS = {
   CUSTOM: "custom",
 } as const
 
-// ==================== Site Settings Page Tab IDs ====================
-export const SITE_SETTINGS_TAB_IDS = {
-  LAYOUT: "layout",
-  MODEL_LOCK: "modelLock",
-  // 站点专属 Tab ID 直接使用 SITE_IDS
-} as const
-
 // ==================== Backup Page Tab IDs ====================
 export const BACKUP_TAB_IDS = {
   LOCAL: "local",
   WEBDAV: "webdav",
+  PERMISSIONS: "permissions",
 } as const
 
 // ==================== Settings Deep Link ====================
@@ -115,11 +182,11 @@ export const SETTING_ID_ROUTE_MAP: Record<string, SettingRoute> = {
   "page-features": { page: NAV_IDS.FEATURES },
   "page-site-settings": { page: NAV_IDS.SITE_SETTINGS },
   "page-site-packs": { page: NAV_IDS.SITE_PACKS },
-  "page-global-search": { page: NAV_IDS.GLOBAL_SEARCH },
+  "page-global-search": { page: NAV_IDS.FEATURES, subTab: FEATURES_TAB_IDS.GLOBAL_SEARCH },
   "page-shortcuts": { page: NAV_IDS.SHORTCUTS },
   "page-appearance": { page: NAV_IDS.APPEARANCE },
   "page-backup": { page: NAV_IDS.BACKUP },
-  "page-permissions": { page: NAV_IDS.PERMISSIONS },
+  "page-permissions": { page: NAV_IDS.BACKUP, subTab: BACKUP_TAB_IDS.PERMISSIONS },
   "page-about": { page: NAV_IDS.ABOUT },
 
   // --- 二级子 Tab (SubTab) ---
@@ -143,18 +210,29 @@ export const SETTING_ID_ROUTE_MAP: Record<string, SettingRoute> = {
     page: NAV_IDS.FEATURES,
     subTab: FEATURES_TAB_IDS.READING_HISTORY,
   },
-  "subtab-site-settings-layout": {
-    page: NAV_IDS.SITE_SETTINGS,
-    subTab: SITE_SETTINGS_TAB_IDS.LAYOUT,
+  "subtab-features-global-search": {
+    page: NAV_IDS.FEATURES,
+    subTab: FEATURES_TAB_IDS.GLOBAL_SEARCH,
   },
-  "subtab-site-settings-model-lock": {
-    page: NAV_IDS.SITE_SETTINGS,
-    subTab: SITE_SETTINGS_TAB_IDS.MODEL_LOCK,
-  },
+  // 站点设置页已无 tab 结构：站点即二级维度，subTab 直接承载站点 id
   "subtab-site-settings-gemini": { page: NAV_IDS.SITE_SETTINGS, subTab: "gemini" },
   "subtab-site-settings-aistudio": { page: NAV_IDS.SITE_SETTINGS, subTab: "aistudio" },
   "subtab-site-settings-chatgpt": { page: NAV_IDS.SITE_SETTINGS, subTab: "chatgpt" },
   "subtab-site-settings-claude": { page: NAV_IDS.SITE_SETTINGS, subTab: "claude" },
+  "model-lock-gemini": { page: NAV_IDS.SITE_SETTINGS, subTab: "gemini" },
+  "model-lock-gemini-enterprise": { page: NAV_IDS.SITE_SETTINGS, subTab: "gemini-enterprise" },
+  "model-lock-aistudio": { page: NAV_IDS.SITE_SETTINGS, subTab: "aistudio" },
+  "model-lock-chatgpt": { page: NAV_IDS.SITE_SETTINGS, subTab: "chatgpt" },
+  "model-lock-claude": { page: NAV_IDS.SITE_SETTINGS, subTab: "claude" },
+  "model-lock-grok": { page: NAV_IDS.SITE_SETTINGS, subTab: "grok" },
+  "model-lock-kimi": { page: NAV_IDS.SITE_SETTINGS, subTab: "kimi" },
+  "model-lock-qianwen": { page: NAV_IDS.SITE_SETTINGS, subTab: "qianwen" },
+  "model-lock-qwenai": { page: NAV_IDS.SITE_SETTINGS, subTab: "qwenai" },
+  "model-lock-yuanbao": { page: NAV_IDS.SITE_SETTINGS, subTab: "yuanbao" },
+  "model-lock-ima": { page: NAV_IDS.SITE_SETTINGS, subTab: "ima" },
+  "model-lock-zai": { page: NAV_IDS.SITE_SETTINGS, subTab: "zai" },
+  "model-lock-chatglm": { page: NAV_IDS.SITE_SETTINGS, subTab: "chatglm" },
+  "model-lock-doubao": { page: NAV_IDS.SITE_SETTINGS, subTab: "doubao" },
   "subtab-appearance-presets": {
     page: NAV_IDS.APPEARANCE,
     subTab: APPEARANCE_TAB_IDS.PRESETS,
@@ -178,6 +256,10 @@ export const SETTING_ID_ROUTE_MAP: Record<string, SettingRoute> = {
   },
   "subtab-backup-local": { page: NAV_IDS.BACKUP, subTab: BACKUP_TAB_IDS.LOCAL },
   "subtab-backup-webdav": { page: NAV_IDS.BACKUP, subTab: BACKUP_TAB_IDS.WEBDAV },
+  "subtab-backup-permissions": {
+    page: NAV_IDS.BACKUP,
+    subTab: BACKUP_TAB_IDS.PERMISSIONS,
+  },
 
   // --- 设置集合 Card ---
   "panel-settings-card": { page: NAV_IDS.GENERAL, subTab: "panel" },
@@ -206,21 +288,13 @@ export const SETTING_ID_ROUTE_MAP: Record<string, SettingRoute> = {
     subTab: FEATURES_TAB_IDS.READING_HISTORY,
   },
   "content-interaction-card": { page: NAV_IDS.FEATURES, subTab: FEATURES_TAB_IDS.CONTENT },
-  "layout-clean-mode-card": {
-    page: NAV_IDS.SITE_SETTINGS,
-    subTab: SITE_SETTINGS_TAB_IDS.LAYOUT,
-  },
-  "layout-auto-hide-input-card": {
-    page: NAV_IDS.SITE_SETTINGS,
-    subTab: SITE_SETTINGS_TAB_IDS.LAYOUT,
-  },
   "backup-export-card": { page: NAV_IDS.BACKUP, subTab: BACKUP_TAB_IDS.LOCAL },
   "backup-import-card": { page: NAV_IDS.BACKUP, subTab: BACKUP_TAB_IDS.LOCAL },
   "backup-reset-card": { page: NAV_IDS.BACKUP, subTab: BACKUP_TAB_IDS.LOCAL },
   "backup-webdav-card": { page: NAV_IDS.BACKUP, subTab: BACKUP_TAB_IDS.WEBDAV },
   "shortcuts-global-card": { page: NAV_IDS.SHORTCUTS },
-  "permissions-optional-card": { page: NAV_IDS.PERMISSIONS },
-  "permissions-required-card": { page: NAV_IDS.PERMISSIONS },
+  "permissions-optional-card": { page: NAV_IDS.BACKUP, subTab: BACKUP_TAB_IDS.PERMISSIONS },
+  "permissions-required-card": { page: NAV_IDS.BACKUP, subTab: BACKUP_TAB_IDS.PERMISSIONS },
   [ABOUT_SPONSOR_SETTING_ID]: { page: NAV_IDS.ABOUT },
 
   // --- 具体设置项 ---
@@ -303,14 +377,8 @@ export const SETTING_ID_ROUTE_MAP: Record<string, SettingRoute> = {
     page: NAV_IDS.SITE_PACKS,
     subTab: SITE_PACKS_TAB_IDS.UPDATES,
   },
-  "layout-clean-mode-enabled": {
-    page: NAV_IDS.SITE_SETTINGS,
-    subTab: SITE_SETTINGS_TAB_IDS.LAYOUT,
-  },
-  "layout-auto-hide-input-enabled": {
-    page: NAV_IDS.SITE_SETTINGS,
-    subTab: SITE_SETTINGS_TAB_IDS.LAYOUT,
-  },
+  "layout-clean-mode-enabled": { page: NAV_IDS.SITE_SETTINGS },
+  "layout-auto-hide-input-enabled": { page: NAV_IDS.SITE_SETTINGS },
   "chatgpt-code-block-batch-mount": {
     page: NAV_IDS.SITE_SETTINGS,
     subTab: "chatgpt",
@@ -344,16 +412,20 @@ export const SETTING_ID_ROUTE_MAP: Record<string, SettingRoute> = {
     subTab: FEATURES_TAB_IDS.CONVERSATIONS,
   },
   "permission-item-storage": {
-    page: NAV_IDS.PERMISSIONS,
+    page: NAV_IDS.BACKUP,
+    subTab: BACKUP_TAB_IDS.PERMISSIONS,
   },
   "permission-item-notifications": {
-    page: NAV_IDS.PERMISSIONS,
+    page: NAV_IDS.BACKUP,
+    subTab: BACKUP_TAB_IDS.PERMISSIONS,
   },
   "permission-item-cookies": {
-    page: NAV_IDS.PERMISSIONS,
+    page: NAV_IDS.BACKUP,
+    subTab: BACKUP_TAB_IDS.PERMISSIONS,
   },
   "permission-item-webdav": {
-    page: NAV_IDS.PERMISSIONS,
+    page: NAV_IDS.BACKUP,
+    subTab: BACKUP_TAB_IDS.PERMISSIONS,
   },
   "backup-webdav-url": {
     page: NAV_IDS.BACKUP,
@@ -371,8 +443,22 @@ export const SETTING_ID_ROUTE_MAP: Record<string, SettingRoute> = {
     page: NAV_IDS.BACKUP,
     subTab: BACKUP_TAB_IDS.WEBDAV,
   },
-  "global-search-matching-card": { page: NAV_IDS.GLOBAL_SEARCH },
-  "global-search-prompt-card": { page: NAV_IDS.GLOBAL_SEARCH },
+  "backup-webdav-auto": {
+    page: NAV_IDS.BACKUP,
+    subTab: BACKUP_TAB_IDS.WEBDAV,
+  },
+  "backup-webdav-interval": {
+    page: NAV_IDS.BACKUP,
+    subTab: BACKUP_TAB_IDS.WEBDAV,
+  },
+  "global-search-matching-card": {
+    page: NAV_IDS.FEATURES,
+    subTab: FEATURES_TAB_IDS.GLOBAL_SEARCH,
+  },
+  "global-search-prompt-card": {
+    page: NAV_IDS.FEATURES,
+    subTab: FEATURES_TAB_IDS.GLOBAL_SEARCH,
+  },
   "collapsed-buttons-order-card": {
     page: NAV_IDS.GENERAL,
     subTab: "shortcuts",
@@ -393,18 +479,13 @@ const SETTING_ID_ROUTE_RULES: SettingRouteRule[] = [
   { prefix: "tools-menu-", route: { page: NAV_IDS.GENERAL, subTab: "toolsMenu" } },
   { prefix: "shortcuts-", route: { page: NAV_IDS.SHORTCUTS } },
   { prefix: "shortcut-binding-", route: { page: NAV_IDS.SHORTCUTS } },
-  {
-    prefix: "layout-",
-    route: { page: NAV_IDS.SITE_SETTINGS, subTab: SITE_SETTINGS_TAB_IDS.LAYOUT },
-  },
+  { prefix: "layout-", route: { page: NAV_IDS.SITE_SETTINGS } },
+  { prefix: "site-settings-", route: { page: NAV_IDS.SITE_SETTINGS } },
   { prefix: "gemini-", route: { page: NAV_IDS.SITE_SETTINGS, subTab: "gemini" } },
   { prefix: "aistudio-", route: { page: NAV_IDS.SITE_SETTINGS, subTab: "aistudio" } },
   { prefix: "chatgpt-", route: { page: NAV_IDS.SITE_SETTINGS, subTab: "chatgpt" } },
   { prefix: "claude-", route: { page: NAV_IDS.SITE_SETTINGS, subTab: "claude" } },
-  {
-    prefix: "model-lock-",
-    route: { page: NAV_IDS.SITE_SETTINGS, subTab: SITE_SETTINGS_TAB_IDS.MODEL_LOCK },
-  },
+  { prefix: "model-lock-", route: { page: NAV_IDS.SITE_SETTINGS } },
   {
     prefix: "outline-",
     route: { page: NAV_IDS.FEATURES, subTab: FEATURES_TAB_IDS.OUTLINE },
@@ -439,7 +520,7 @@ const SETTING_ID_ROUTE_RULES: SettingRouteRule[] = [
   },
   {
     prefix: "permission-item-",
-    route: { page: NAV_IDS.PERMISSIONS },
+    route: { page: NAV_IDS.BACKUP, subTab: BACKUP_TAB_IDS.PERMISSIONS },
   },
   {
     prefix: "backup-webdav-",
@@ -451,7 +532,7 @@ const SETTING_ID_ROUTE_RULES: SettingRouteRule[] = [
   },
   {
     prefix: "global-search-",
-    route: { page: NAV_IDS.GLOBAL_SEARCH },
+    route: { page: NAV_IDS.FEATURES, subTab: FEATURES_TAB_IDS.GLOBAL_SEARCH },
   },
   {
     prefix: "tab-notification-",
@@ -511,8 +592,6 @@ export const SETTING_ID_ALIASES: Record<string, string> = {
   "panel.preventAutoScroll": "outline-prevent-auto-scroll",
   "content.markdownFix": "gemini-markdown-fix",
   "content.watermarkRemoval": "gemini-watermark-removal",
-  "geminiEnterprise.policyRetry.enabled": "gemini-policy-retry",
-  "geminiEnterprise.policyRetry.maxRetries": "gemini-policy-max-retries",
   "aistudio.collapseNavbar": "aistudio-collapse-navbar",
   "aistudio.collapseRunSettings": "aistudio-collapse-run-settings",
   "aistudio.collapseTools": "aistudio-collapse-tools",
@@ -546,15 +625,27 @@ export const resolveSettingRoute = (settingId?: string): SettingRoute | undefine
   return SETTING_ID_ROUTE_RULES.find((rule) => resolvedSettingId.startsWith(rule.prefix))?.route
 }
 
+// 已合并的一级页面旧 ID 重定向：历史深链与 URL 参数（page=globalSearch / page=permissions）仍可落地
+const LEGACY_SETTINGS_PAGE_REDIRECTS: Record<string, SettingRoute> = {
+  globalSearch: { page: NAV_IDS.FEATURES, subTab: FEATURES_TAB_IDS.GLOBAL_SEARCH },
+  permissions: { page: NAV_IDS.BACKUP, subTab: BACKUP_TAB_IDS.PERMISSIONS },
+}
+
 export const resolveSettingsNavigateDetail = (
   detail: SettingsNavigateDetail,
 ): SettingsNavigateDetail => {
   const resolvedSettingId = resolveSettingId(detail.settingId)
   const route = resolveSettingRoute(resolvedSettingId)
+  const legacyRedirect = detail.page ? LEGACY_SETTINGS_PAGE_REDIRECTS[detail.page] : undefined
 
-  const resolvedPage = detail.page ?? route?.page
+  const resolvedPage = legacyRedirect?.page ?? detail.page ?? route?.page
   const resolvedSubTab =
-    detail.subTab ?? (detail.page && detail.page !== route?.page ? undefined : route?.subTab)
+    detail.subTab ??
+    (legacyRedirect
+      ? legacyRedirect.subTab
+      : detail.page && detail.page !== route?.page
+        ? undefined
+        : route?.subTab)
 
   const isTabOnlyTarget = Boolean(
     resolvedSettingId?.startsWith("page-") || resolvedSettingId?.startsWith("subtab-"),
@@ -623,6 +714,7 @@ const PAGE_TAB_SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
       "布局",
       "宽度",
       "模型锁定",
+      "专属设置",
       "gemini",
       "chatgpt",
       "claude",
@@ -645,22 +737,8 @@ const PAGE_TAB_SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
     ],
   },
   {
-    settingId: "page-global-search",
-    title: "全局搜索",
-    keywords: [
-      "global search",
-      "search everywhere",
-      "search",
-      "全局搜索",
-      "搜索",
-      "全搜",
-      "双击 shift",
-      "模糊搜索",
-    ],
-  },
-  {
     settingId: "page-shortcuts",
-    title: "快捷键位",
+    title: "快捷键",
     keywords: [
       "shortcuts",
       "keyboard",
@@ -670,6 +748,8 @@ const PAGE_TAB_SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
       "键位",
       "快捷键位",
       "热键",
+      "键盘快捷键",
+      "keyboard shortcuts",
     ],
   },
   {
@@ -691,7 +771,7 @@ const PAGE_TAB_SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "page-backup",
-    title: "备份与同步",
+    title: "数据与权限",
     keywords: [
       "backup",
       "sync",
@@ -701,24 +781,14 @@ const PAGE_TAB_SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
       "备份",
       "同步",
       "数据管理",
+      "数据与权限",
+      "权限",
       "导入导出",
       "云端同步",
       "还原",
-    ],
-  },
-  {
-    settingId: "page-permissions",
-    title: "权限管理",
-    keywords: [
-      "permissions",
-      "auth",
-      "access",
-      "权限",
-      "权限管理",
-      "授权",
-      "通知权限",
-      "cookie",
-      "存储权限",
+      "WebDAV 备份",
+      "webdav backup",
+      "本地备份",
     ],
   },
   {
@@ -747,8 +817,20 @@ const SUB_TAB_SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "subtab-general-tab-order",
-    title: "Tab 顺序与显隐",
-    keywords: ["tab order", "order", "sort", "tab 顺序", "标签顺序", "排序", "显示隐藏"],
+    title: "面板标签",
+    keywords: [
+      "tab order",
+      "order",
+      "sort",
+      "tab 顺序",
+      "标签顺序",
+      "排序",
+      "显示隐藏",
+      "面板标签",
+      "panel tabs",
+      "标签显隐",
+      "界面排版",
+    ],
   },
   {
     settingId: "subtab-general-shortcuts",
@@ -807,6 +889,8 @@ const SUB_TAB_SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
       "自动重命名",
       "隐私模式",
       "标题格式化",
+      "隐藏标签页标题",
+      "标签页隐私",
     ],
   },
   {
@@ -823,6 +907,9 @@ const SUB_TAB_SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
       "铃声",
       "音量",
       "额度监控",
+      "用量估算",
+      "高级模型用量",
+      "usage estimate",
     ],
   },
   {
@@ -857,27 +944,21 @@ const SUB_TAB_SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
       "自动恢复",
     ],
   },
-  // 站点设置
   {
-    settingId: "subtab-site-settings-layout",
-    title: "页面布局",
+    settingId: "subtab-features-global-search",
+    title: "全局搜索",
     keywords: [
-      "layout",
-      "width",
-      "zen mode",
-      "clean mode",
-      "布局",
-      "页面宽度",
-      "用户问题宽度",
-      "禅模式",
-      "净化模式",
+      "global search",
+      "search everywhere",
+      "search",
+      "全局搜索",
+      "搜索",
+      "全搜",
+      "双击 shift",
+      "模糊搜索",
     ],
   },
-  {
-    settingId: "subtab-site-settings-model-lock",
-    title: "模型锁定",
-    keywords: ["model lock", "lock", "模型锁定", "锁定模型", "默认模型"],
-  },
+  // 站点设置
   {
     settingId: "subtab-site-settings-gemini",
     title: "Gemini",
@@ -889,7 +970,6 @@ const SUB_TAB_SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
       "gemini 专属",
       "markdown fix",
       "watermark",
-      "重试",
     ],
   },
   {
@@ -983,6 +1063,24 @@ const SUB_TAB_SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
       "云端同步",
       "坚果云",
       "同步设置",
+      "webdav 备份",
+      "云端备份",
+      "webdav backup",
+    ],
+  },
+  {
+    settingId: "subtab-backup-permissions",
+    title: "权限管理",
+    keywords: [
+      "permissions",
+      "auth",
+      "access",
+      "权限",
+      "权限管理",
+      "授权",
+      "通知权限",
+      "cookie",
+      "存储权限",
     ],
   },
 ]
@@ -1004,8 +1102,18 @@ const SETTING_CARD_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "tab-order-card",
-    title: "Tab 顺序与显隐设置",
-    keywords: ["tab order", "sort", "visible", "tab 顺序", "标签顺序", "功能开关"],
+    title: "面板标签顺序与显隐",
+    keywords: [
+      "tab order",
+      "sort",
+      "visible",
+      "tab 顺序",
+      "标签顺序",
+      "功能开关",
+      "面板标签",
+      "panel tabs",
+      "界面排版",
+    ],
   },
   {
     settingId: "quick-buttons-card",
@@ -1029,8 +1137,18 @@ const SETTING_CARD_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "tab-privacy-card",
-    title: "隐私模式设置",
-    keywords: ["privacy mode", "hide title", "隐私模式", "隐藏标题", "隐私标题"],
+    title: "标签页隐私设置",
+    keywords: [
+      "privacy mode",
+      "hide title",
+      "隐私模式",
+      "隐藏标题",
+      "隐私标题",
+      "标签页隐私",
+      "隐藏标签页标题",
+      "tab privacy",
+      "hide tab title",
+    ],
   },
   {
     settingId: "notification-settings-card",
@@ -1047,7 +1165,7 @@ const SETTING_CARD_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "usage-monitor-card",
-    title: "额度监控与统计",
+    title: "高级模型用量估算",
     keywords: [
       "usage monitor",
       "daily limit",
@@ -1056,6 +1174,10 @@ const SETTING_CARD_SEARCH_ITEMS: SettingsSearchItem[] = [
       "使用量统计",
       "每日上限",
       "自动重置",
+      "用量估算",
+      "高级模型用量",
+      "usage estimate",
+      "额度监控与统计",
     ],
   },
   {
@@ -1151,35 +1273,36 @@ const SETTING_CARD_SEARCH_ITEMS: SettingsSearchItem[] = [
       "图表渲染",
     ],
   },
+  // 站点设置页的分组锚点：每个分组一张卡，具体设置项见下方的行级条目
   {
-    settingId: "layout-panel-avoidance-card",
-    title: "面板避让设置",
-    keywords: ["panel avoidance", "avoidance", "面板避让", "避让侧边栏", "防遮挡"],
+    settingId: "site-settings-layout",
+    title: "页面布局",
+    keywords: ["page layout", "layout", "页面布局", "布局"],
   },
   {
-    settingId: "layout-page-width-card",
-    title: "页面宽度设置",
-    keywords: ["page width", "layout", "页面宽度", "自适应宽度", "页面布局"],
+    settingId: "site-settings-model-lock",
+    title: "模型锁定",
+    keywords: ["model lock", "lock", "模型锁定", "锁定模型", "默认模型"],
   },
   {
-    settingId: "layout-user-query-width-card",
-    title: "用户问题宽度设置",
-    keywords: ["user query width", "query width", "用户问题宽度", "提问宽度", "输入宽度"],
-  },
-  {
-    settingId: "layout-zen-mode-card",
-    title: "禅模式设置",
-    keywords: ["zen mode", "distraction free", "禅模式", "专注模式", "无干扰"],
-  },
-  {
-    settingId: "layout-clean-mode-card",
-    title: "净化模式设置",
-    keywords: ["clean mode", "distraction free", "净化模式", "隐藏侧栏", "去杂质"],
-  },
-  {
-    settingId: "layout-auto-hide-input-card",
-    title: "自动隐藏输入框设置",
-    keywords: ["auto hide input", "collapse input", "自动隐藏输入框", "折叠输入框", "输入框收合"],
+    settingId: "site-settings-hidden-paths",
+    title: "在指定页面隐藏 Ophel",
+    keywords: [
+      "hide on pages",
+      "hidden pages",
+      "exclude pages",
+      "url",
+      "path",
+      "regex",
+      "artifact",
+      "隐藏页面",
+      "隐藏面板",
+      "不显示",
+      "排除页面",
+      "网址",
+      "路径",
+      "正则",
+    ],
   },
   {
     settingId: "gemini-settings-card",
@@ -1195,7 +1318,6 @@ const SETTING_CARD_SEARCH_ITEMS: SettingsSearchItem[] = [
       "markdown fix",
       "watermark",
       "水印",
-      "策略重试",
     ],
   },
   {
@@ -1230,7 +1352,19 @@ const SETTING_CARD_SEARCH_ITEMS: SettingsSearchItem[] = [
   {
     settingId: "site-pack-custom-origin",
     title: "自定义域名覆盖",
-    keywords: ["custom origin", "domains", "自定义域名", "域名覆盖", "绑定"],
+    keywords: [
+      "custom origin",
+      "custom site",
+      "site address",
+      "domains",
+      "http",
+      "https",
+      "自定义域名",
+      "自定义站点",
+      "站点地址",
+      "域名覆盖",
+      "绑定",
+    ],
   },
   {
     settingId: "backup-export-card",
@@ -1257,7 +1391,17 @@ const SETTING_CARD_SEARCH_ITEMS: SettingsSearchItem[] = [
   {
     settingId: "backup-webdav-card",
     title: "WebDAV 云端同步配置",
-    keywords: ["webdav config", "cloud sync", "webdav 配置", "云端备份", "坚果云配置", "同步设置"],
+    keywords: [
+      "webdav config",
+      "cloud sync",
+      "webdav 配置",
+      "云端备份",
+      "坚果云配置",
+      "同步设置",
+      "webdav 备份",
+      "备份配置",
+      "webdav backup",
+    ],
   },
   {
     settingId: "shortcuts-global-card",
@@ -1356,8 +1500,17 @@ const ADDITIONAL_SETTING_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "export-show-index",
-    title: "导出包含序号",
-    keywords: ["export show index", "message index", "序号", "消息序号", "楼层号"],
+    title: "导出时为消息编号",
+    keywords: [
+      "export show index",
+      "message index",
+      "序号",
+      "消息序号",
+      "楼层号",
+      "消息编号",
+      "编号",
+      "show turn numbers",
+    ],
   },
   {
     settingId: "export-show-dialog",
@@ -1371,23 +1524,63 @@ const ADDITIONAL_SETTING_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "layout-clean-mode-enabled",
-    title: "开启净化模式",
-    keywords: ["clean mode", "distraction free", "净化模式", "去杂质", "纯净模式"],
+    title: "净化模式",
+    keywords: [
+      "clean mode",
+      "distraction free",
+      "disclaimer",
+      "净化模式",
+      "去杂质",
+      "纯净模式",
+      "隐藏侧栏",
+      "免责声明",
+      "去广告",
+    ],
   },
   {
     settingId: "layout-auto-hide-input-enabled",
-    title: "开启自动隐藏输入框",
-    keywords: ["auto hide input", "collapse input", "自动隐藏", "折叠输入框", "闲置隐藏"],
+    title: "自动隐藏输入框",
+    keywords: [
+      "auto hide input",
+      "collapse input",
+      "自动隐藏输入框",
+      "自动隐藏",
+      "折叠输入框",
+      "输入框收合",
+      "闲置隐藏",
+    ],
   },
   {
     settingId: "chatgpt-code-block-batch-mount",
-    title: "ChatGPT 代码块批量挂载优化",
-    keywords: ["chatgpt", "code block", "batch mount", "代码块", "挂载", "性能优化"],
+    title: "ChatGPT 长对话代码块分批加载",
+    keywords: [
+      "chatgpt",
+      "code block",
+      "batch mount",
+      "代码块",
+      "挂载",
+      "性能优化",
+      "分批加载",
+      "长对话代码块",
+      "代码块加载",
+      "load code blocks in batches",
+    ],
   },
   {
     settingId: "chatgpt-streaming-render-optimize",
-    title: "ChatGPT 流式渲染性能优化",
-    keywords: ["chatgpt", "streaming render", "optimize", "流式渲染", "性能优化", "卡顿"],
+    title: "ChatGPT 生成时减少动画",
+    keywords: [
+      "chatgpt",
+      "streaming render",
+      "optimize",
+      "流式渲染",
+      "性能优化",
+      "卡顿",
+      "减少动画",
+      "生成时减少动画",
+      "动画",
+      "reduce animations",
+    ],
   },
   {
     settingId: "chatgpt-disable-backdrop-blur",
@@ -1406,8 +1599,19 @@ const ADDITIONAL_SETTING_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "remote-config-local-patch-import",
-    title: "导入本地适配补丁",
-    keywords: ["import patch", "local patch", "适配补丁", "热修复补丁", "导入补丁"],
+    title: "导入本地补丁",
+    keywords: [
+      "import patch",
+      "local patch",
+      "适配补丁",
+      "热修复补丁",
+      "导入补丁",
+      "导入本地补丁",
+      "本地补丁",
+      "开发者选项",
+      "developer options",
+      "导入站点热修",
+    ],
   },
   {
     settingId: "permission-item-storage",
@@ -1426,8 +1630,19 @@ const ADDITIONAL_SETTING_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "permission-item-webdav",
-    title: "WebDAV 跨域访问权限",
-    keywords: ["webdav permission", "all urls", "webdav 权限", "云同步权限", "网络请求权限"],
+    title: "高级功能权限",
+    keywords: [
+      "webdav permission",
+      "all urls",
+      "webdav 权限",
+      "云同步权限",
+      "网络请求权限",
+      "高级功能权限",
+      "高级功能访问权限",
+      "所有网站",
+      "advanced features access",
+      "all websites",
+    ],
   },
   {
     settingId: "backup-webdav-provider",
@@ -1455,9 +1670,42 @@ const ADDITIONAL_SETTING_SEARCH_ITEMS: SettingsSearchItem[] = [
     keywords: ["webdav dir", "directory", "folder", "存储目录", "备份目录", "文件夹"],
   },
   {
+    settingId: "backup-webdav-auto",
+    title: "WebDAV 自动备份",
+    keywords: [
+      "webdav auto backup",
+      "automatic backup",
+      "scheduled backup",
+      "自动备份",
+      "定时备份",
+      "计划备份",
+    ],
+  },
+  {
+    settingId: "backup-webdav-interval",
+    title: "WebDAV 备份周期",
+    keywords: [
+      "webdav backup interval",
+      "backup interval",
+      "schedule",
+      "hourly",
+      "备份周期",
+      "备份间隔",
+      "每小时",
+    ],
+  },
+  {
     settingId: "remote-config-registry-source",
     title: "开发 Registry 源",
-    keywords: ["registry source", "remote config", "适配仓库源", "自定义源", "注册表"],
+    keywords: [
+      "registry source",
+      "remote config",
+      "适配仓库源",
+      "自定义源",
+      "注册表",
+      "开发者选项",
+      "developer options",
+    ],
   },
 ]
 
@@ -1465,7 +1713,17 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   {
     settingId: "remote-config-auto-update",
     title: "自动更新适配配置",
-    keywords: ["remote config", "auto update", "adapter", "自动更新", "适配配置", "热修复"],
+    keywords: [
+      "remote config",
+      "auto update",
+      "adapter",
+      "自动更新",
+      "适配配置",
+      "热修复",
+      "内置站点规则",
+      "站点规则",
+      "站点改版",
+    ],
   },
   {
     settingId: "remote-config-check-now",
@@ -1475,7 +1733,17 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   {
     settingId: "remote-config-active-patches",
     title: "重置适配配置",
-    keywords: ["remote config", "patch", "reset", "built in", "补丁", "重置", "内置配置"],
+    keywords: [
+      "remote config",
+      "patch",
+      "reset",
+      "built in",
+      "补丁",
+      "重置",
+      "内置配置",
+      "开发者选项",
+      "developer options",
+    ],
   },
   {
     settingId: "site-packs-registry",
@@ -1628,8 +1896,16 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "tab-open-new",
-    title: "新对话打开方式",
-    keywords: ["tab", "new conversation", "open in new tab", "新标签页"],
+    title: "新对话按钮（新标签页打开）",
+    keywords: [
+      "tab",
+      "new conversation",
+      "open in new tab",
+      "新标签页",
+      "新对话按钮",
+      "new chat button",
+      "新标签页打开新对话",
+    ],
   },
   {
     settingId: "tab-auto-rename",
@@ -1638,8 +1914,15 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "tab-rename-interval",
-    title: "标签页重命名间隔",
-    keywords: ["tab", "rename interval", "重命名间隔"],
+    title: "标题更新间隔",
+    keywords: [
+      "tab",
+      "rename interval",
+      "重命名间隔",
+      "标题更新间隔",
+      "title update interval",
+      "检测频率",
+    ],
   },
   {
     settingId: "tab-title-format",
@@ -1678,12 +1961,22 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "tab-auto-focus",
-    title: "自动聚焦到对话页",
-    keywords: ["tab", "auto focus", "自动聚焦"],
+    title: "完成后切回此窗口",
+    keywords: [
+      "tab",
+      "auto focus",
+      "自动聚焦",
+      "切回此窗口",
+      "切回窗口",
+      "窗口置顶",
+      "自动置顶窗口",
+      "bring window to front",
+      "focus window",
+    ],
   },
   {
     settingId: "usage-monitor-enabled",
-    title: "启用高级模型对话本地计数与预估",
+    title: "显示用量估算",
     keywords: [
       "usage",
       "counter",
@@ -1695,27 +1988,63 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
       "高级模型",
       "本地计数",
       "预估",
+      "显示用量估算",
+      "用量估算",
+      "usage estimate",
+      "本机统计",
+      "发送次数",
     ],
   },
   {
     settingId: "usage-monitor-daily-limit",
-    title: "每日对话次数预估上限",
-    keywords: ["daily limit", "quota", "limit", "每日上限", "次数上限", "token"],
+    title: "每日发送次数上限",
+    keywords: [
+      "daily limit",
+      "quota",
+      "limit",
+      "每日上限",
+      "次数上限",
+      "token",
+      "发送次数上限",
+      "每日次数上限",
+      "daily send limit",
+    ],
   },
   {
     settingId: "usage-monitor-auto-reset",
-    title: "自动归零",
-    keywords: ["auto reset", "reset", "midnight", "自动归零", "重置", "清零"],
+    title: "每天自动清零",
+    keywords: [
+      "auto reset",
+      "reset",
+      "midnight",
+      "自动归零",
+      "重置",
+      "清零",
+      "自动清零",
+      "每天自动清零",
+      "每日清零",
+      "reset daily",
+    ],
   },
   {
     settingId: "tab-privacy-mode",
-    title: "隐私模式",
-    keywords: ["tab", "privacy", "隐私"],
+    title: "隐藏标签页标题",
+    keywords: [
+      "tab",
+      "privacy",
+      "隐私",
+      "隐藏标签页标题",
+      "标签页隐私",
+      "隐私模式",
+      "privacy mode",
+      "hide tab title",
+      "tab privacy",
+    ],
   },
   {
     settingId: "tab-privacy-title",
-    title: "隐私模式标题",
-    keywords: ["tab", "privacy title", "隐私标题"],
+    title: "伪装标题",
+    keywords: ["tab", "privacy title", "隐私标题", "伪装标题", "decoy title", "隐私模式标题"],
   },
   {
     settingId: "outline-auto-update",
@@ -1735,7 +2064,7 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   {
     settingId: "outline-show-word-count",
     title: "显示字数统计",
-    keywords: ["outline", "word count", "字数"],
+    keywords: ["outline", "word count", "字数", "悬停显示字数", "hover word count", "悬浮显示字数"],
   },
   {
     settingId: "outline-inline-bookmark-mode",
@@ -1759,13 +2088,33 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "conversation-sync-unpin",
-    title: "同步时自动取消置顶",
-    keywords: ["conversation", "sync", "unpin", "置顶"],
+    title: "同步取消置顶状态",
+    keywords: [
+      "conversation",
+      "sync",
+      "unpin",
+      "置顶",
+      "取消置顶状态",
+      "站点取消置顶",
+      "unpin on site",
+    ],
   },
   {
     settingId: "conversation-sync-delete",
-    title: "删除时同步删除云端",
-    keywords: ["conversation", "sync", "delete", "cloud", "删除", "云端"],
+    title: "删除对话时同步删除站点上的对话",
+    keywords: [
+      "conversation",
+      "sync",
+      "delete",
+      "cloud",
+      "删除",
+      "云端",
+      "删除站点上的对话",
+      "同步删除",
+      "站点",
+      "delete on site",
+      "also delete on site",
+    ],
   },
   {
     settingId: "export-packaging",
@@ -1789,8 +2138,18 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "export-include-thoughts",
-    title: "导出包含思维链",
-    keywords: ["export", "thoughts", "reasoning", "thinking", "思维链", "思路", "推理"],
+    title: "导出包含思考过程",
+    keywords: [
+      "export",
+      "thoughts",
+      "reasoning",
+      "thinking",
+      "思维链",
+      "思路",
+      "推理",
+      "思考过程",
+      "export thinking process",
+    ],
   },
   {
     settingId: "prompt-double-click-send",
@@ -1815,7 +2174,14 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   {
     settingId: "reading-history-auto-restore",
     title: "自动恢复阅读位置",
-    keywords: ["reading history", "restore", "恢复位置"],
+    keywords: [
+      "reading history",
+      "restore",
+      "恢复位置",
+      "自动回到上次位置",
+      "自动跳转",
+      "auto resume",
+    ],
   },
   {
     settingId: "reading-history-cleanup-days",
@@ -1829,8 +2195,19 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "content-user-query-markdown",
-    title: "用户提问样式优化",
-    keywords: ["content", "markdown", "latex", "math", "user query", "用户提问", "数学公式"],
+    title: "渲染用户提问中的 Markdown 和公式",
+    keywords: [
+      "content",
+      "markdown",
+      "latex",
+      "math",
+      "user query",
+      "用户提问",
+      "数学公式",
+      "渲染提问",
+      "提问公式",
+      "用户提问样式优化",
+    ],
   },
   {
     settingId: "content-formula-copy",
@@ -1864,8 +2241,8 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "layout-page-width-enabled",
-    title: "页面宽度覆盖",
-    keywords: ["layout", "page width", "页面宽度"],
+    title: "页面宽度控制",
+    keywords: ["layout", "page width", "页面宽度", "页面加宽", "加宽", "自适应宽度", "宽屏"],
   },
   {
     settingId: "layout-page-width-value",
@@ -1874,13 +2251,33 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "layout-panel-avoidance-enabled",
-    title: "智能避让 Ophel 面板",
-    keywords: ["layout", "panel avoidance", "smart layout", "遮挡", "避让", "面板"],
+    title: "智能避让",
+    keywords: [
+      "layout",
+      "panel avoidance",
+      "avoidance",
+      "smart layout",
+      "智能避让",
+      "面板避让",
+      "避让侧边栏",
+      "防遮挡",
+      "遮挡",
+      "避让",
+      "面板",
+    ],
   },
   {
     settingId: "layout-user-query-width-enabled",
-    title: "用户问题宽度覆盖",
-    keywords: ["layout", "user query width", "提问宽度"],
+    title: "用户问题宽度",
+    keywords: [
+      "layout",
+      "user query width",
+      "query width",
+      "用户问题宽度",
+      "用户问题加宽",
+      "提问宽度",
+      "输入宽度",
+    ],
   },
   {
     settingId: "layout-user-query-width-value",
@@ -1889,8 +2286,19 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "layout-zen-mode-enabled",
-    title: "布局：启用禅模式 (Zen Mode)",
-    keywords: ["layout", "zen mode", "禅模式", "disclaimer", "免责声明", "隐藏"],
+    title: "禅模式",
+    keywords: [
+      "layout",
+      "zen mode",
+      "distraction free",
+      "禅模式",
+      "专注模式",
+      "无干扰",
+      "隐藏侧栏",
+      "disclaimer",
+      "免责声明",
+      "隐藏",
+    ],
   },
   {
     settingId: "layout-zen-mode-exit-button-visible",
@@ -1908,19 +2316,16 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
     keywords: ["gemini", "watermark", "去水印"],
   },
   {
-    settingId: "gemini-policy-retry",
-    title: "Gemini：策略重试",
-    keywords: ["gemini", "policy retry", "策略重试"],
-  },
-  {
-    settingId: "gemini-policy-max-retries",
-    title: "Gemini：最大重试次数",
-    keywords: ["gemini", "max retries", "最大重试"],
-  },
-  {
     settingId: "aistudio-collapse-navbar",
-    title: "AI Studio：折叠左侧导航",
-    keywords: ["aistudio", "collapse navbar", "折叠导航"],
+    title: "AI Studio：默认收起侧边栏",
+    keywords: [
+      "aistudio",
+      "collapse navbar",
+      "折叠导航",
+      "收起侧边栏",
+      "默认收起侧边栏",
+      "折叠侧边栏",
+    ],
   },
   {
     settingId: "aistudio-collapse-run-settings",
@@ -1964,8 +2369,19 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "global-search-prompt-enter-behavior",
-    title: "全局搜索：提示词回车行为",
-    keywords: ["global search", "prompt", "enter", "全局搜索", "提示词", "回车"],
+    title: "全局搜索：选中提示词后按 Enter",
+    keywords: [
+      "global search",
+      "prompt",
+      "enter",
+      "全局搜索",
+      "提示词",
+      "回车",
+      "选中提示词",
+      "自动插入",
+      "仅定位",
+      "prompt enter behavior",
+    ],
   },
   {
     settingId: "global-search-fuzzy-search",
@@ -1974,13 +2390,29 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
   },
   {
     settingId: "global-search-double-shift",
-    title: "全局搜索：双击 Shift 触发",
-    keywords: ["global search", "double shift", "shortcut", "全局搜索", "双击 shift", "快捷键"],
+    title: "全局搜索：双击 Shift 打开",
+    keywords: [
+      "global search",
+      "double shift",
+      "shortcut",
+      "全局搜索",
+      "双击 shift",
+      "快捷键",
+      "打开全局搜索",
+    ],
   },
   {
     settingId: "global-search-shortcut-setting-link",
     title: "全局搜索：快捷键设置入口",
-    keywords: ["global search", "shortcut", "keybinding", "全局搜索", "快捷键", "键位设置"],
+    keywords: [
+      "global search",
+      "shortcut",
+      "keybinding",
+      "全局搜索",
+      "快捷键",
+      "键位设置",
+      "前往快捷键",
+    ],
   },
   {
     settingId: "shortcuts-enabled",
@@ -1998,13 +2430,18 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
     keywords: ["shortcuts", "browser shortcuts", "chrome://extensions/shortcuts", "快捷键"],
   },
   {
+    settingId: "shortcuts-send-message-link",
+    title: "发送消息",
+    keywords: ["shortcuts", "send message", "submit", "enter", "ctrl+enter", "发送消息", "快捷键"],
+  },
+  {
     settingId: "shortcuts-prompt-submit-shortcut",
     title: "发送快捷键",
     keywords: ["shortcuts", "submit", "enter", "ctrl+enter", "发送", "快捷键"],
   },
   {
     settingId: "appearance-sync-native-page-theme",
-    title: "同步原生页面主题",
+    title: "同步站点页面颜色",
     keywords: [
       "appearance",
       "theme",
@@ -2019,17 +2456,21 @@ export const SETTINGS_SEARCH_ITEMS: SettingsSearchItem[] = [
       "自适应",
       "亮暗模式联动",
       "宿主页面主题",
+      "同步站点页面颜色",
+      "站点页面颜色",
+      "站点配色",
+      "sync site page colors",
     ],
   },
   {
     settingId: "appearance-preset-light",
-    title: "浅色主题预设",
-    keywords: ["appearance", "theme", "light", "浅色"],
+    title: "浅色模式主题",
+    keywords: ["appearance", "theme", "light", "浅色", "浅色模式主题", "light mode theme"],
   },
   {
     settingId: "appearance-preset-dark",
-    title: "深色主题预设",
-    keywords: ["appearance", "theme", "dark", "深色"],
+    title: "深色模式主题",
+    keywords: ["appearance", "theme", "dark", "深色", "深色模式主题", "dark mode theme"],
   },
   {
     settingId: "appearance-custom-styles",
@@ -2349,14 +2790,6 @@ export const TOAST_DURATION = {
   SHORT: 1500,
   MEDIUM: 2000,
   LONG: 3000,
-} as const
-
-// ==================== 状态颜色 ====================
-export const STATUS_COLORS = {
-  SUCCESS: "#10b981", // green-500
-  ERROR: "#ef4444", // red-500
-  WARNING: "#f59e0b", // amber-500
-  INFO: "var(--gh-text-secondary)",
 } as const
 
 // ==================== 通知声音预设 ====================

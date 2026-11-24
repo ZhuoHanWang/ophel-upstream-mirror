@@ -1,49 +1,49 @@
 /**
  * 站点设置页面
- * 包含：页面布局、内容处理
- * 这些设置与具体站点相关，按站点存储配置
+ * 结构：站点选择器 + 选中站点的聚合设置（页面布局 / 模型锁定 / 隐藏页面 / 专属设置）
+ * 设置按站点 key 存储；未单独配置的站点读取时回退到 _default 兜底值
  */
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react"
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 
 import type { SiteAdapter } from "~adapters/base"
 import {
   createFeatureCapabilitiesFromSignature,
+  getBuiltinFeatureCapabilities,
   getFeatureCapabilitiesSignature,
   type SitePackCapability,
 } from "~adapters/feature-capabilities"
+import { HiddenPathsSiteCard } from "~components/HiddenPathsSiteCard"
 import { PageContentIcon as LayoutIcon, PowerIcon } from "~components/icons"
-import { ConfirmDialog, NumberInput, Slider, Tooltip } from "~components/ui"
-import { LAYOUT_CONFIG, SITE_IDS, SITE_SETTINGS_TAB_IDS, isBuiltinSiteId } from "~constants"
-import { platform } from "~platform"
+import { ModelLockSiteCard } from "~components/ModelLockSiteCard"
+import { PlatformIcon } from "~components/PlatformIcon"
+import { ConfirmDialog, SelectDropdown, Slider, Tooltip } from "~components/ui"
+import { LAYOUT_CONFIG, SITE_IDS, isBuiltinSiteId } from "~constants"
+import { SUPPORTED_AI_PLATFORMS } from "~constants/defaults"
 import { useSettingsStore } from "~stores/settings-store"
+import type { PageWidthConfig, Settings } from "~types/settings"
 import { getCurrentLang, subscribeI18nChanges, t } from "~utils/i18n"
-import { MSG_CHECK_PERMISSIONS, MSG_REQUEST_PERMISSIONS, sendToBackground } from "~utils/messaging"
 import {
-  getSiteCleanMode,
   getSiteAutoHideInput,
+  getSiteCleanMode,
   getSitePageWidth,
   getSitePanelAvoidance,
   getSiteUserQueryWidth,
   getSiteZenMode,
 } from "~utils/storage"
-import { showToast, showToastThrottled } from "~utils/toast"
+import { showToastThrottled } from "~utils/toast"
 
-import { PageTitle, SettingCard, SettingRow, TabGroup, ToggleRow } from "../components"
+import { PageTitle, SettingCard, SettingRow, ToggleRow } from "../components"
+import AIStudioSettings from "./AIStudioSettings"
+import ChatGPTSettings from "./ChatGPTSettings"
 import ClaudeSettings from "./ClaudeSettings"
+import GeminiSettings from "./GeminiSettings"
 
 interface SiteSettingsPageProps {
   siteId: string
   siteInstanceKey?: string
   adapter?: SiteAdapter | null
+  /** 深链传入的目标站点（siteId 或站点实例 key），非法值回退到当前站点 */
   initialTab?: string
-  modelLockContent?: React.ReactNode
-}
-
-const normalizeSiteSettingsTab = (
-  tab: string | undefined,
-  availableTabs: readonly string[],
-): string => {
-  return tab && availableTabs.includes(tab) ? tab : SITE_SETTINGS_TAB_IDS.LAYOUT
 }
 
 const SITE_PACK_INFO_URL_EN = "https://ophel.app/docs/enhancements/site-extensions/capabilities"
@@ -52,33 +52,73 @@ const SITE_PACK_INFO_URL_ZH = "https://ophel.app/docs/zh/enhancements/site-exten
 const getSitePackInfoUrl = (lang: string): string =>
   lang.startsWith("zh") ? SITE_PACK_INFO_URL_ZH : SITE_PACK_INFO_URL_EN
 
-const PANEL_AVOIDANCE_SUPPORTED_SITE_IDS = new Set<string>([
+// 自动隐藏输入框首发站点白名单；其余站点验证后逐步加入
+const AUTO_HIDE_INPUT_SUPPORTED_SITE_IDS = new Set<string>([SITE_IDS.GEMINI])
+
+// 有专属设置分组的站点
+const EXCLUSIVE_SETTINGS_SITE_IDS = new Set<string>([
+  SITE_IDS.GEMINI,
   SITE_IDS.AISTUDIO,
   SITE_IDS.CHATGPT,
   SITE_IDS.CLAUDE,
-  SITE_IDS.CHATGLM,
-  SITE_IDS.DEEPSEEK,
-  SITE_IDS.DOUBAO,
-  SITE_IDS.GEMINI,
-  SITE_IDS.GEMINI_ENTERPRISE,
-  SITE_IDS.GROK,
-  SITE_IDS.IMA,
-  SITE_IDS.KIMI,
-  SITE_IDS.QIANWEN,
-  SITE_IDS.QWENAI,
-  SITE_IDS.YUANBAO,
-  SITE_IDS.ZAI,
 ])
 
-// 自动隐藏输入框首发站点白名单；其余站点验证后逐步加入
-const AUTO_HIDE_INPUT_SUPPORTED_SITE_IDS = new Set<string>([SITE_IDS.GEMINI])
+type SiteLayoutKey = keyof Settings["layout"]
+type SiteLayoutConfig<K extends SiteLayoutKey> = NonNullable<Settings["layout"][K]>[string]
+type PercentWidthKey = "pageWidth" | "userQueryWidth"
+
+// 页面宽度与用户问题宽度共用同一组行：开关 + 从属的滑块行
+const PERCENT_WIDTH_ROWS = {
+  pageWidth: {
+    config: LAYOUT_CONFIG.PAGE_WIDTH,
+    labelKey: "layoutSettingsTitle",
+    descKey: "pageWidthDesc",
+    valueLabelKey: "pageWidthValueLabel",
+    enabledSettingId: "layout-page-width-enabled",
+    valueSettingId: "layout-page-width-value",
+  },
+  userQueryWidth: {
+    config: LAYOUT_CONFIG.USER_QUERY_WIDTH,
+    labelKey: "userQueryWidthSettings",
+    descKey: "userQueryWidthDesc",
+    valueLabelKey: "userQueryWidthValueLabel",
+    enabledSettingId: "layout-user-query-width-enabled",
+    valueSettingId: "layout-user-query-width-value",
+  },
+} as const
+
+/**
+ * 把 patch 合并进某个站点的布局配置，只写该站点 key。
+ * 以当前生效值（含 _default 回退）为基底，保持与改版前相同的存储结构。
+ */
+const buildSiteLayoutPatch = <K extends SiteLayoutKey>(
+  layout: Settings["layout"] | undefined,
+  key: K,
+  siteKey: string,
+  current: SiteLayoutConfig<K>,
+  patch: Partial<SiteLayoutConfig<K>>,
+): Pick<Settings, "layout"> =>
+  ({
+    layout: { ...layout, [key]: { ...layout?.[key], [siteKey]: { ...current, ...patch } } },
+  }) as Pick<Settings, "layout">
+
+const parseWidthValue = (value: string | undefined, fallback: string): number => {
+  const parsed = Number.parseInt(value ?? fallback, 10)
+  return Number.isNaN(parsed) ? Number.parseInt(fallback, 10) : parsed
+}
+
+const renderLabelWithBeta = (title: string): React.ReactNode => (
+  <span className="settings-row-label-with-badge">
+    <span>{title}</span>
+    <span className="settings-beta-badge">{t("betaBadge")}</span>
+  </span>
+)
 
 const SiteSettingsPage: React.FC<SiteSettingsPageProps> = ({
   siteId,
   siteInstanceKey = siteId,
   adapter,
   initialTab,
-  modelLockContent,
 }) => {
   const featureCapabilitiesSignature = getFeatureCapabilitiesSignature(
     adapter?.getFeatureCapabilities() ?? [],
@@ -88,50 +128,94 @@ const SiteSettingsPage: React.FC<SiteSettingsPageProps> = ({
     [featureCapabilitiesSignature],
   )
   const isCommunitySitePack = Boolean(adapter && !isBuiltinSiteId(siteId))
-  const supportsFeature = (capability: SitePackCapability): boolean =>
-    !isCommunitySitePack || featureCapabilities.has(capability)
-  const hasModelLockContent = Boolean(modelLockContent) && supportsFeature("model-lock")
-  const availableTabs = useMemo(
-    () => [
-      SITE_SETTINGS_TAB_IDS.LAYOUT,
-      ...(hasModelLockContent ? [SITE_SETTINGS_TAB_IDS.MODEL_LOCK] : []),
-      ...(!isCommunitySitePack
-        ? [SITE_IDS.GEMINI, SITE_IDS.AISTUDIO, SITE_IDS.CHATGPT, SITE_IDS.CLAUDE]
-        : []),
-    ],
-    [hasModelLockContent, isCommunitySitePack],
-  )
-  const [activeTab, setActiveTab] = useState<string>(
-    normalizeSiteSettingsTab(initialTab, availableTabs),
-  )
-  const [showDisableSiteConfirm, setShowDisableSiteConfirm] = useState(false)
+  // 弹窗内当前站点：内置站点用 siteId，社区适配包用站点实例 key；独立 Options 页无站点上下文
+  const currentSiteValue = isCommunitySitePack ? siteInstanceKey : siteId
   const currentLanguage = useSyncExternalStore(subscribeI18nChanges, getCurrentLang, getCurrentLang)
+  const siteOptions = useMemo(() => {
+    const options: Array<{
+      value: string
+      name: string
+      platform?: { name: string; faviconUrl?: string }
+    }> = SUPPORTED_AI_PLATFORMS.map((p) => ({
+      value: p.id,
+      name: p.name,
+      platform: { name: p.name, faviconUrl: p.faviconUrl },
+    }))
+    // 社区适配包按实例 key 存配置，仅在面板内（有适配器上下文）提供当前实例入口
+    if (isCommunitySitePack && adapter) {
+      options.push({ value: siteInstanceKey, name: adapter.getName() })
+    }
+    // 与适配中心内置站点列表一致：当前站点置顶；独立 Options 页无匹配时保持目录顺序
+    const currentIndex = options.findIndex((option) => option.value === currentSiteValue)
+    if (currentIndex > 0) {
+      const [current] = options.splice(currentIndex, 1)
+      options.unshift(current)
+    }
+    return options
+  }, [isCommunitySitePack, adapter, siteInstanceKey, currentSiteValue])
+  // 独立 Options 页的 siteId 是 _default 占位，不在选项里，此时回退到第一个站点
+  const fallbackSiteValue = siteOptions.some((option) => option.value === currentSiteValue)
+    ? currentSiteValue
+    : siteOptions[0].value
+  const pickInitialSite = useCallback(
+    (value: string | undefined): string =>
+      value && siteOptions.some((option) => option.value === value) ? value : fallbackSiteValue,
+    [siteOptions, fallbackSiteValue],
+  )
+  const [selectedSite, setSelectedSite] = useState<string>(() => pickInitialSite(initialTab))
+  const [showDisableSiteConfirm, setShowDisableSiteConfirm] = useState(false)
 
+  const { settings, setSettings, setPreviewSettings, clearPreviewSettings } = useSettingsStore()
+
+  // 深链跳入（如从适配中心点站点设置）时同步选中的站点
   useEffect(() => {
-    setActiveTab(normalizeSiteSettingsTab(initialTab, availableTabs))
-  }, [initialTab, availableTabs])
-  const { settings, setSettings, setPreviewSettings, clearPreviewSettings, updateNestedSetting } =
-    useSettingsStore()
+    setSelectedSite(pickInitialSite(initialTab))
+  }, [initialTab, pickInitialSite])
+
+  if (!settings) return null
+
   const prerequisiteToastTemplate = t("enablePrerequisiteToast")
   const showPrerequisiteToast = (label: string) =>
     showToastThrottled(prerequisiteToastTemplate.replace("{setting}", label), 2000, {}, 1500, label)
-  const enablePageWidthLabel = t("enablePageWidth")
-  const enableUserQueryWidthLabel = t("enableUserQueryWidth")
-  const supportsPanelAvoidance =
-    PANEL_AVOIDANCE_SUPPORTED_SITE_IDS.has(siteId) ||
-    (isCommunitySitePack && supportsFeature("panel-avoidance"))
-  const supportsPageWidth = supportsFeature("width")
+
+  const isCommunitySelected = isCommunitySitePack && selectedSite === siteInstanceKey
+  const selectedSiteName =
+    siteOptions.find((option) => option.value === selectedSite)?.name ?? selectedSite
+  // 面板内选中非当前站点时常驻提示，避免误以为在改当前站点；Options 页无当前站点概念不提示
+  const otherSiteHint =
+    adapter && selectedSite !== currentSiteValue
+      ? t("siteSettingsOtherSiteHint", { site: selectedSiteName })
+      : null
+  const selectedCapabilities = isCommunitySelected
+    ? featureCapabilities
+    : getBuiltinFeatureCapabilities(selectedSite)
+  const supportsCapability = (capability: SitePackCapability): boolean =>
+    selectedCapabilities.has(capability)
+  const supportsPanelAvoidance = supportsCapability("panel-avoidance")
+  const supportsPageWidth = supportsCapability("width")
   const supportsUserQueryWidth =
-    !isCommunitySitePack ||
-    (supportsPageWidth && (adapter?.getUserQueryWidthSelectors().length ?? 0) > 0)
-  const supportsZenMode = supportsFeature("zen")
-  const supportsCleanMode = supportsFeature("clean")
+    supportsPageWidth &&
+    (isBuiltinSiteId(selectedSite) ||
+      (isCommunitySelected && (adapter?.getUserQueryWidthSelectors().length ?? 0) > 0))
+  const supportsZenMode = supportsCapability("zen")
+  const supportsCleanMode = supportsCapability("clean")
   const supportsAutoHideInput =
-    AUTO_HIDE_INPUT_SUPPORTED_SITE_IDS.has(siteId) || Boolean(adapter?.getAutoHideInputConfig())
-  // 仅在面板内（有适配器上下文）且为内置站点时提供"在此站点停用"入口
-  const canDisableCurrentSite = Boolean(adapter) && isBuiltinSiteId(siteId)
+    AUTO_HIDE_INPUT_SUPPORTED_SITE_IDS.has(selectedSite) ||
+    (isCommunitySelected && Boolean(adapter?.getAutoHideInputConfig()))
+  const hasLayoutSettings =
+    supportsPanelAvoidance ||
+    supportsPageWidth ||
+    supportsUserQueryWidth ||
+    supportsZenMode ||
+    supportsCleanMode ||
+    supportsAutoHideInput
+  const supportsModelLock = supportsCapability("model-lock")
+  const hasExclusiveSettings = EXCLUSIVE_SETTINGS_SITE_IDS.has(selectedSite)
+  // 仅在面板内（有适配器上下文）且选中当前内置站点时提供"在此站点停用"入口
+  const canDisableCurrentSite =
+    Boolean(adapter) && isBuiltinSiteId(siteId) && selectedSite === siteId
   const handleDisableCurrentSite = () => {
-    const current = settings?.disabledSites ?? []
+    const current = settings.disabledSites ?? []
     if (!current.includes(siteId)) {
       setSettings({ disabledSites: [...current, siteId] })
     }
@@ -139,104 +223,82 @@ const SiteSettingsPage: React.FC<SiteSettingsPageProps> = ({
     // 留出持久化缓冲后再刷新（主世界注入脚本无法随设置卸载，需刷新彻底停用）
     setTimeout(() => window.location.reload(), 300)
   }
-  // 宽度布局相关状态
-  const currentPageWidth = settings ? getSitePageWidth(settings, siteInstanceKey) : undefined
-  const currentUserQueryWidth = settings
-    ? getSiteUserQueryWidth(settings, siteInstanceKey)
-    : undefined
-  const currentZenMode = settings
-    ? getSiteZenMode(settings, siteInstanceKey)
-    : { enabled: false, showExitButton: true }
-  const currentCleanMode = settings
-    ? getSiteCleanMode(settings, siteInstanceKey)
-    : { enabled: true }
-  const currentAutoHideInput = settings
-    ? getSiteAutoHideInput(settings, siteInstanceKey)
-    : { enabled: false }
-  const currentPanelAvoidance = settings
-    ? getSitePanelAvoidance(settings, siteInstanceKey)
-    : { enabled: true }
-  const panelAvoidanceTitle = (
-    <span className="settings-card-title-with-badge">
-      <span>{t("panelAvoidanceTitle")}</span>
-      <span className="settings-beta-badge">{t("betaBadge")}</span>
-    </span>
-  )
-  const autoHideInputTitle = (
-    <span className="settings-card-title-with-badge">
-      <span>{t("autoHideInputTitle")}</span>
-      <span className="settings-beta-badge">{t("betaBadge")}</span>
-    </span>
-  )
 
-  const parseWidthValue = (value: string | undefined, fallback: string) => {
-    const parsed = Number.parseInt(value ?? fallback, 10)
-    return Number.isNaN(parsed) ? Number.parseInt(fallback, 10) : parsed
-  }
+  // 当前站点各项布局配置（已含 _default 回退）
+  const currentPageWidth = getSitePageWidth(settings, selectedSite)
+  const currentUserQueryWidth = getSiteUserQueryWidth(settings, selectedSite)
+  const currentZenMode = getSiteZenMode(settings, selectedSite)
+  const currentCleanMode = getSiteCleanMode(settings, selectedSite)
+  const currentAutoHideInput = getSiteAutoHideInput(settings, selectedSite)
+  const currentPanelAvoidance = getSitePanelAvoidance(settings, selectedSite)
 
-  const currentPageWidthValue = parseWidthValue(
-    currentPageWidth?.value,
-    LAYOUT_CONFIG.PAGE_WIDTH.DEFAULT_PERCENT,
-  )
-  const currentUserQueryWidthValue = parseWidthValue(
-    currentUserQueryWidth?.value,
-    LAYOUT_CONFIG.USER_QUERY_WIDTH.DEFAULT_PERCENT,
-  )
+  const updateLayout = <K extends SiteLayoutKey>(
+    key: K,
+    current: SiteLayoutConfig<K>,
+    patch: Partial<SiteLayoutConfig<K>>,
+  ) => setSettings(buildSiteLayoutPatch(settings.layout, key, selectedSite, current, patch))
 
-  const buildPercentWidthSettings = (key: "pageWidth" | "userQueryWidth", value: number) => {
-    if (!settings) return
-
-    const config = key === "pageWidth" ? LAYOUT_CONFIG.PAGE_WIDTH : LAYOUT_CONFIG.USER_QUERY_WIDTH
-    const current = (key === "pageWidth" ? currentPageWidth : currentUserQueryWidth) || {
-      enabled: false,
-      value: config.DEFAULT_PERCENT,
-      unit: "%",
+  // 开关 + 从属的宽度滑块行；开关关闭时滑块行置灰，点击提示先开启
+  const renderPercentWidthRows = (key: PercentWidthKey, current: PageWidthConfig) => {
+    const { config, labelKey, descKey, valueLabelKey, enabledSettingId, valueSettingId } =
+      PERCENT_WIDTH_ROWS[key]
+    const label = t(labelKey)
+    const valueLabel = t(valueLabelKey)
+    const buildWidthPatch = (value: number) => {
+      const nextValue = Math.min(config.MAX_PERCENT, Math.max(config.MIN_PERCENT, value))
+      return buildSiteLayoutPatch(settings.layout, key, selectedSite, current, {
+        value: String(nextValue),
+        unit: "%",
+      })
     }
-    const nextValue = Math.min(config.MAX_PERCENT, Math.max(config.MIN_PERCENT, value))
 
-    return {
-      layout: {
-        ...settings.layout,
-        [key]: {
-          ...settings.layout?.[key],
-          [siteInstanceKey]: {
-            ...current,
-            value: String(nextValue),
-            unit: "%",
-          },
-        },
-      },
-    }
+    return (
+      <>
+        <ToggleRow
+          label={label}
+          description={t(descKey)}
+          settingId={enabledSettingId}
+          className="has-sub"
+          checked={current.enabled}
+          onChange={() => updateLayout(key, current, { enabled: !current.enabled })}
+        />
+        <SettingRow
+          className="is-sub"
+          label={valueLabel}
+          settingId={valueSettingId}
+          disabled={!current.enabled}
+          onDisabledClick={() => showPrerequisiteToast(label)}>
+          <Slider
+            value={parseWidthValue(current.value, config.DEFAULT_PERCENT)}
+            onChange={(value) => setSettings(buildWidthPatch(value))}
+            onPreviewChange={(value) => setPreviewSettings(buildWidthPatch(value))}
+            onCancelPreview={clearPreviewSettings}
+            min={config.MIN_PERCENT}
+            max={config.MAX_PERCENT}
+            step={1}
+            unit="%"
+            defaultValue={Number.parseInt(config.DEFAULT_PERCENT, 10)}
+            disabled={!current.enabled}
+            formatValue={(value) => `${value}%`}
+            ariaLabel={valueLabel}
+          />
+        </SettingRow>
+      </>
+    )
   }
 
-  const updatePercentWidthPreview = (key: "pageWidth" | "userQueryWidth", value: number) => {
-    const nextSettings = buildPercentWidthSettings(key, value)
-    if (!nextSettings) return
-    setPreviewSettings(nextSettings)
-  }
-
-  const updatePercentWidth = (key: "pageWidth" | "userQueryWidth", value: number) => {
-    const nextSettings = buildPercentWidthSettings(key, value)
-    if (!nextSettings) return
-    setSettings(nextSettings)
-  }
-
-  if (!settings) return null
-
-  const tabs = [
-    { id: SITE_SETTINGS_TAB_IDS.LAYOUT, label: t("tabLayout") },
-    ...(hasModelLockContent
-      ? [{ id: SITE_SETTINGS_TAB_IDS.MODEL_LOCK, label: t("tabModelLock") }]
-      : []),
-    ...(!isCommunitySitePack
-      ? [
-          { id: SITE_IDS.GEMINI, label: t("tabGemini") },
-          { id: SITE_IDS.AISTUDIO, label: "AI Studio" },
-          { id: SITE_IDS.CHATGPT, label: "ChatGPT" },
-          { id: SITE_IDS.CLAUDE, label: "Claude" },
-        ]
-      : []),
-  ]
+  const selectorOptions = siteOptions.map((option) => ({
+    value: option.value,
+    label: (
+      <span className="settings-site-option">
+        <PlatformIcon
+          platform={option.platform ?? { name: option.name ?? option.value }}
+          size={16}
+        />
+        <span>{option.name}</span>
+      </span>
+    ),
+  }))
 
   return (
     <div>
@@ -257,7 +319,7 @@ const SiteSettingsPage: React.FC<SiteSettingsPageProps> = ({
           ) : undefined
         }
       />
-      {isCommunitySitePack && (
+      {isCommunitySelected && (
         <div className="settings-site-pack-notice" role="note">
           <span className="settings-site-pack-badge">{t("communitySitePackBadge")}</span>
           <span className="settings-site-pack-notice-text">{t("communitySitePackDesc")}</span>
@@ -272,540 +334,136 @@ const SiteSettingsPage: React.FC<SiteSettingsPageProps> = ({
       )}
       <p className="settings-page-desc">{t("siteSettingsPageDesc")}</p>
 
-      <TabGroup tabs={tabs} activeTab={activeTab} onTabChange={setActiveTab} />
+      <div className="settings-site-selector" data-settings-sticky>
+        <span className="settings-site-selector-label">{t("siteSelectorLabel")}</span>
+        <div className="settings-site-selector-dropdown">
+          <SelectDropdown
+            buttonClassName="settings-select"
+            options={selectorOptions}
+            value={selectedSite}
+            ariaLabel={t("siteSelectorLabel")}
+            onChange={setSelectedSite}
+          />
+        </div>
+        {selectedSite === currentSiteValue && (
+          <span className="settings-current-site-badge">{t("currentSiteBadge")}</span>
+        )}
+        {otherSiteHint && <span className="settings-site-selector-hint">{otherSiteHint}</span>}
+      </div>
 
-      {/* ========== 页面布局 Tab ========== */}
-      {activeTab === SITE_SETTINGS_TAB_IDS.LAYOUT && (
+      {/* ========== 页面布局分组：一张卡，智能避让在首行 ========== */}
+      {hasLayoutSettings && (
         <>
-          {supportsPanelAvoidance && (
-            <SettingCard title={panelAvoidanceTitle} settingId="layout-panel-avoidance-card">
+          <h2 className="settings-section-label">{t("tabLayout")}</h2>
+          <SettingCard settingId="site-settings-layout">
+            {supportsPanelAvoidance && (
               <ToggleRow
-                label={t("panelAvoidanceLabel")}
+                label={renderLabelWithBeta(t("panelAvoidanceTitle"))}
+                ariaLabel={t("panelAvoidanceTitle")}
                 description={t("panelAvoidanceDesc")}
                 settingId="layout-panel-avoidance-enabled"
                 checked={currentPanelAvoidance.enabled}
-                onChange={() => {
-                  setSettings({
-                    layout: {
-                      ...settings.layout,
-                      panelAvoidance: {
-                        ...settings.layout?.panelAvoidance,
-                        [siteInstanceKey]: {
-                          ...currentPanelAvoidance,
-                          enabled: !currentPanelAvoidance.enabled,
-                        },
-                      },
-                    },
+                onChange={() =>
+                  updateLayout("panelAvoidance", currentPanelAvoidance, {
+                    enabled: !currentPanelAvoidance.enabled,
                   })
-                }}
+                }
               />
-            </SettingCard>
-          )}
+            )}
 
-          {/* 页面宽度卡片 */}
-          {supportsPageWidth && (
-            <SettingCard title={t("layoutSettingsTitle")} settingId="layout-page-width-card">
-              <ToggleRow
-                label={t("enablePageWidth")}
-                description={t("pageWidthDesc")}
-                settingId="layout-page-width-enabled"
-                checked={currentPageWidth?.enabled ?? false}
-                onChange={() => {
-                  const current = currentPageWidth || { enabled: false, value: "81", unit: "%" }
-                  setSettings({
-                    layout: {
-                      ...settings?.layout,
-                      pageWidth: {
-                        ...settings?.layout?.pageWidth,
-                        [siteInstanceKey]: { ...current, enabled: !current.enabled },
-                      },
-                    },
-                  })
-                }}
-              />
+            {supportsPageWidth && renderPercentWidthRows("pageWidth", currentPageWidth)}
+            {supportsUserQueryWidth &&
+              renderPercentWidthRows("userQueryWidth", currentUserQueryWidth)}
 
-              <SettingRow
-                label={t("pageWidthValueLabel")}
-                settingId="layout-page-width-value"
-                disabled={!currentPageWidth?.enabled}
-                onDisabledClick={() => showPrerequisiteToast(enablePageWidthLabel)}>
-                <Slider
-                  value={currentPageWidthValue}
-                  onChange={(value) => updatePercentWidth("pageWidth", value)}
-                  onPreviewChange={(value) => updatePercentWidthPreview("pageWidth", value)}
-                  onCancelPreview={clearPreviewSettings}
-                  min={LAYOUT_CONFIG.PAGE_WIDTH.MIN_PERCENT}
-                  max={LAYOUT_CONFIG.PAGE_WIDTH.MAX_PERCENT}
-                  step={1}
-                  unit="%"
-                  defaultValue={Number.parseInt(LAYOUT_CONFIG.PAGE_WIDTH.DEFAULT_PERCENT, 10)}
-                  disabled={!currentPageWidth?.enabled}
-                  formatValue={(value) => `${value}%`}
-                  ariaLabel={t("pageWidthValueLabel")}
-                />
-              </SettingRow>
-            </SettingCard>
-          )}
-
-          {/* 用户问题宽度卡片 */}
-          {supportsUserQueryWidth && (
-            <SettingCard
-              title={t("userQueryWidthSettings")}
-              settingId="layout-user-query-width-card">
-              <ToggleRow
-                label={t("enableUserQueryWidth")}
-                description={t("userQueryWidthDesc")}
-                settingId="layout-user-query-width-enabled"
-                checked={currentUserQueryWidth?.enabled ?? false}
-                onChange={() => {
-                  const current = currentUserQueryWidth || {
-                    enabled: false,
-                    value: "81",
-                    unit: "%",
+            {supportsZenMode && (
+              <>
+                <ToggleRow
+                  label={t("zenModeTitle")}
+                  description={t("zenModeDesc")}
+                  settingId="layout-zen-mode-enabled"
+                  className="has-sub"
+                  checked={currentZenMode.enabled}
+                  onChange={() =>
+                    updateLayout("zenMode", currentZenMode, { enabled: !currentZenMode.enabled })
                   }
-                  setSettings({
-                    layout: {
-                      ...settings?.layout,
-                      userQueryWidth: {
-                        ...settings?.layout?.userQueryWidth,
-                        [siteInstanceKey]: { ...current, enabled: !current.enabled },
-                      },
-                    },
-                  })
-                }}
-              />
-
-              <SettingRow
-                label={t("userQueryWidthValueLabel")}
-                settingId="layout-user-query-width-value"
-                disabled={!currentUserQueryWidth?.enabled}
-                onDisabledClick={() => showPrerequisiteToast(enableUserQueryWidthLabel)}>
-                <Slider
-                  value={currentUserQueryWidthValue}
-                  onChange={(value) => updatePercentWidth("userQueryWidth", value)}
-                  onPreviewChange={(value) => updatePercentWidthPreview("userQueryWidth", value)}
-                  onCancelPreview={clearPreviewSettings}
-                  min={LAYOUT_CONFIG.USER_QUERY_WIDTH.MIN_PERCENT}
-                  max={LAYOUT_CONFIG.USER_QUERY_WIDTH.MAX_PERCENT}
-                  step={1}
-                  unit="%"
-                  defaultValue={Number.parseInt(LAYOUT_CONFIG.USER_QUERY_WIDTH.DEFAULT_PERCENT, 10)}
-                  disabled={!currentUserQueryWidth?.enabled}
-                  formatValue={(value) => `${value}%`}
-                  ariaLabel={t("userQueryWidthValueLabel")}
                 />
-              </SettingRow>
-            </SettingCard>
-          )}
-
-          {/* 禅模式 (Zen Mode) 卡片 */}
-          {supportsZenMode && (
-            <SettingCard title={t("zenModeTitle")} settingId="layout-zen-mode-card">
-              <ToggleRow
-                label={t("zenModeLabel")}
-                description={t("zenModeDesc")}
-                settingId="layout-zen-mode-enabled"
-                checked={currentZenMode.enabled}
-                onChange={() => {
-                  const newZenEnabled = !currentZenMode.enabled
-                  const updatedLayout: typeof settings.layout = {
-                    ...settings.layout,
-                    zenMode: {
-                      ...settings.layout?.zenMode,
-                      [siteInstanceKey]: {
-                        ...currentZenMode,
-                        enabled: newZenEnabled,
-                      },
-                    },
+                <ToggleRow
+                  className="is-sub"
+                  label={t("zenModeExitButtonVisibleLabel")}
+                  description={t("zenModeExitButtonVisibleDesc")}
+                  settingId="layout-zen-mode-exit-button-visible"
+                  disabled={!currentZenMode.enabled}
+                  onDisabledClick={() => showPrerequisiteToast(t("zenModeTitle"))}
+                  checked={currentZenMode.showExitButton ?? true}
+                  onChange={() =>
+                    updateLayout("zenMode", currentZenMode, {
+                      showExitButton: !(currentZenMode.showExitButton ?? true),
+                    })
                   }
-                  setSettings({ layout: updatedLayout })
-                }}
-              />
-              <ToggleRow
-                label={t("zenModeExitButtonVisibleLabel")}
-                description={t("zenModeExitButtonVisibleDesc")}
-                settingId="layout-zen-mode-exit-button-visible"
-                checked={currentZenMode.showExitButton ?? true}
-                onChange={() => {
-                  setSettings({
-                    layout: {
-                      ...settings.layout,
-                      zenMode: {
-                        ...settings.layout?.zenMode,
-                        [siteInstanceKey]: {
-                          ...currentZenMode,
-                          showExitButton: !(currentZenMode.showExitButton ?? true),
-                        },
-                      },
-                    },
-                  })
-                }}
-              />
-            </SettingCard>
-          )}
+                />
+              </>
+            )}
 
-          {/* 净化模式 (Clean Mode) 卡片 */}
-          {supportsCleanMode && (
-            <SettingCard title={t("cleanModeTitle")} settingId="layout-clean-mode-card">
+            {supportsCleanMode && (
               <ToggleRow
-                label={t("cleanModeLabel")}
+                label={t("cleanModeTitle")}
                 description={t("cleanModeDesc")}
                 settingId="layout-clean-mode-enabled"
                 checked={currentCleanMode.enabled}
-                onChange={() => {
-                  setSettings({
-                    layout: {
-                      ...settings.layout,
-                      cleanMode: {
-                        ...settings.layout?.cleanMode,
-                        [siteInstanceKey]: {
-                          ...currentCleanMode,
-                          enabled: !currentCleanMode.enabled,
-                        },
-                      },
-                    },
+                onChange={() =>
+                  updateLayout("cleanMode", currentCleanMode, {
+                    enabled: !currentCleanMode.enabled,
                   })
-                }}
+                }
               />
-            </SettingCard>
-          )}
+            )}
 
-          {/* 自动隐藏输入框 (Auto Hide Input) 卡片 */}
-          {supportsAutoHideInput && (
-            <SettingCard title={autoHideInputTitle} settingId="layout-auto-hide-input-card">
+            {supportsAutoHideInput && (
               <ToggleRow
-                label={t("autoHideInputLabel")}
+                label={renderLabelWithBeta(t("autoHideInputTitle"))}
+                ariaLabel={t("autoHideInputTitle")}
                 description={t("autoHideInputDesc")}
                 settingId="layout-auto-hide-input-enabled"
                 checked={currentAutoHideInput.enabled}
-                onChange={() => {
-                  setSettings({
-                    layout: {
-                      ...settings.layout,
-                      autoHideInput: {
-                        ...settings.layout?.autoHideInput,
-                        [siteInstanceKey]: {
-                          ...currentAutoHideInput,
-                          enabled: !currentAutoHideInput.enabled,
-                        },
-                      },
-                    },
+                onChange={() =>
+                  updateLayout("autoHideInput", currentAutoHideInput, {
+                    enabled: !currentAutoHideInput.enabled,
                   })
-                }}
+                }
               />
-            </SettingCard>
-          )}
+            )}
+          </SettingCard>
         </>
       )}
 
-      {activeTab === SITE_SETTINGS_TAB_IDS.MODEL_LOCK && modelLockContent}
-
-      {/* ========== Gemini 专属 Tab ========== */}
-      {activeTab === "gemini" && (
-        <SettingCard
-          title={t("geminiSettingsTab")}
-          description={t("contentProcessingDesc")}
-          settingId="gemini-settings-card">
-          <ToggleRow
-            label={t("markdownFixLabel")}
-            description={t("markdownFixDesc")}
-            settingId="gemini-markdown-fix"
-            checked={settings.content?.markdownFix ?? false}
-            onChange={() =>
-              updateNestedSetting("content", "markdownFix", !settings.content?.markdownFix)
-            }
-          />
-
-          <ToggleRow
-            label={t("watermarkRemovalLabel")}
-            description={t("watermarkRemovalDesc")}
-            settingId="gemini-watermark-removal"
-            checked={settings.content?.watermarkRemoval ?? false}
-            onChange={async () => {
-              const checked = settings.content?.watermarkRemoval
-              if (!checked) {
-                // 油猴脚本环境：直接启用（不需要检查权限，GM_xmlhttpRequest 已通过 @grant 声明）
-                if (!platform.hasCapability("permissions")) {
-                  updateNestedSetting("content", "watermarkRemoval", true)
-                  return
-                }
-                // Options 页面直接调用 chrome.permissions API（request 已授权时不弹窗直接返回 true）
-                if (typeof chrome.permissions !== "undefined") {
-                  const granted = await chrome.permissions.request({
-                    origins: ["<all_urls>"],
-                  })
-                  if (granted) {
-                    updateNestedSetting("content", "watermarkRemoval", true)
-                  }
-                } else {
-                  // Content Script fallback：通过 background 打开权限请求弹窗
-                  const response = await sendToBackground({
-                    type: MSG_CHECK_PERMISSIONS,
-                    origins: ["<all_urls>"],
-                  })
-                  if (response.success && response.hasPermission) {
-                    updateNestedSetting("content", "watermarkRemoval", true)
-                  } else {
-                    await sendToBackground({
-                      type: MSG_REQUEST_PERMISSIONS,
-                      permType: "allUrls",
-                    })
-                    showToast(t("permissionRequestToast"), 3000)
-                  }
-                }
-              } else {
-                updateNestedSetting("content", "watermarkRemoval", false)
-              }
-            }}
-          />
-
-          {/* Gemini Enterprise 专属内容 */}
-          <div
-            className="setting-subsection"
-            style={{
-              marginTop: "24px",
-              paddingTop: "16px",
-              borderTop: "1px solid var(--gh-border-color)",
-            }}>
-            <h3 style={{ fontSize: "14px", fontWeight: 600, marginBottom: "12px" }}>
-              Gemini Enterprise
-            </h3>
-            <ToggleRow
-              label={t("policyRetryLabel")}
-              description={t("policyRetryDesc")}
-              settingId="gemini-policy-retry"
-              checked={settings.geminiEnterprise?.policyRetry?.enabled ?? false}
-              onChange={() => {
-                const current = settings.geminiEnterprise?.policyRetry || {
-                  enabled: false,
-                  maxRetries: 3,
-                }
-                setSettings({
-                  geminiEnterprise: {
-                    ...settings.geminiEnterprise,
-                    policyRetry: {
-                      ...current,
-                      enabled: !current.enabled,
-                    },
-                  },
-                })
-              }}
-            />
-            {settings.geminiEnterprise?.policyRetry?.enabled && (
-              <SettingRow label={t("maxRetriesLabel")} settingId="gemini-policy-max-retries">
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <NumberInput
-                    value={settings.geminiEnterprise?.policyRetry?.maxRetries ?? 3}
-                    onChange={(val) =>
-                      setSettings({
-                        geminiEnterprise: {
-                          ...settings.geminiEnterprise,
-                          policyRetry: {
-                            ...settings.geminiEnterprise?.policyRetry!,
-                            maxRetries: val,
-                          },
-                        },
-                      })
-                    }
-                    min={1}
-                    max={10}
-                    defaultValue={3}
-                    style={{ width: "60px" }}
-                  />
-                  <span style={{ fontSize: "12px", color: "var(--gh-text-secondary)" }}>
-                    {t("retryCountSuffix")}
-                  </span>
-                </div>
-              </SettingRow>
-            )}
-          </div>
-        </SettingCard>
+      {/* ========== 模型锁定分组 ========== */}
+      {supportsModelLock && (
+        <>
+          <h2 className="settings-section-label">{t("tabModelLock")}</h2>
+          <ModelLockSiteCard siteKey={selectedSite} />
+        </>
       )}
 
-      {/* ========== AI Studio 专属 Tab ========== */}
-      {activeTab === SITE_IDS.AISTUDIO && (
-        <SettingCard
-          title={t("aistudioSettingsTitle")}
-          description={t("aistudioSettingsDesc")}
-          settingId="aistudio-settings-card">
-          {/* 界面状态开关 */}
-          <ToggleRow
-            label={t("aistudioCollapseNavbar")}
-            description={t("aistudioCollapseNavbarDesc")}
-            settingId="aistudio-collapse-navbar"
-            checked={settings.aistudio?.collapseNavbar ?? false}
-            onChange={() =>
-              setSettings({
-                aistudio: {
-                  ...settings.aistudio,
-                  collapseNavbar: !settings.aistudio?.collapseNavbar,
-                },
-              })
-            }
-          />
+      {/* ========== 隐藏页面分组：所有站点可用；切换站点时重建卡片，丢弃未提交的输入 ========== */}
+      <h2 className="settings-section-label">{t("hiddenPathsTitle")}</h2>
+      <HiddenPathsSiteCard
+        key={selectedSite}
+        siteKey={selectedSite}
+        currentPath={
+          adapter && selectedSite === currentSiteValue ? window.location.pathname : undefined
+        }
+      />
 
-          <ToggleRow
-            label={t("aistudioCollapseRunSettings")}
-            description={t("aistudioCollapseRunSettingsDesc")}
-            settingId="aistudio-collapse-run-settings"
-            checked={settings.aistudio?.collapseRunSettings ?? false}
-            onChange={() =>
-              setSettings({
-                aistudio: {
-                  ...settings.aistudio,
-                  collapseRunSettings: !settings.aistudio?.collapseRunSettings,
-                },
-              })
-            }
-          />
-
-          <ToggleRow
-            label={t("aistudioCollapseTools")}
-            description={t("aistudioCollapseToolsDesc")}
-            settingId="aistudio-collapse-tools"
-            checked={settings.aistudio?.collapseTools ?? false}
-            onChange={() =>
-              setSettings({
-                aistudio: {
-                  ...settings.aistudio,
-                  collapseTools: !settings.aistudio?.collapseTools,
-                },
-              })
-            }
-          />
-
-          <ToggleRow
-            label={t("aistudioCollapseAdvanced")}
-            description={t("aistudioCollapseAdvancedDesc")}
-            settingId="aistudio-collapse-advanced"
-            checked={settings.aistudio?.collapseAdvanced ?? false}
-            onChange={() =>
-              setSettings({
-                aistudio: {
-                  ...settings.aistudio,
-                  collapseAdvanced: !settings.aistudio?.collapseAdvanced,
-                },
-              })
-            }
-          />
-
-          <ToggleRow
-            label={t("aistudioEnableSearch")}
-            description={t("aistudioEnableSearchDesc")}
-            settingId="aistudio-enable-search"
-            checked={settings.aistudio?.enableSearch ?? true}
-            onChange={() =>
-              setSettings({
-                aistudio: {
-                  ...settings.aistudio,
-                  enableSearch: !settings.aistudio?.enableSearch,
-                },
-              })
-            }
-          />
-
-          <ToggleRow
-            label={t("aistudioRemoveWatermark")}
-            description={t("aistudioRemoveWatermarkDesc")}
-            settingId="aistudio-remove-watermark"
-            checked={settings.aistudio?.removeWatermark ?? false}
-            onChange={() => {
-              setSettings({
-                aistudio: {
-                  ...settings.aistudio,
-                  removeWatermark: !settings.aistudio?.removeWatermark,
-                },
-              })
-              showToast(t("aistudioReloadHint"), 3000)
-            }}
-          />
-
-          <ToggleRow
-            label={t("aistudioMarkdownFixLabel")}
-            description={t("aistudioMarkdownFixDesc")}
-            settingId="aistudio-markdown-fix"
-            checked={settings.aistudio?.markdownFix ?? false}
-            onChange={() =>
-              setSettings({
-                aistudio: {
-                  ...settings.aistudio,
-                  markdownFix: !settings.aistudio?.markdownFix,
-                },
-              })
-            }
-          />
-        </SettingCard>
-      )}
-
-      {/* ========== Claude 专属 Tab ========== */}
-      {activeTab === "claude" && <ClaudeSettings siteId={siteId} />}
-
-      {/* ========== ChatGPT 专属 Tab ========== */}
-      {activeTab === SITE_IDS.CHATGPT && (
-        <SettingCard
-          title={t("chatgptSettingsTitle")}
-          description={t("chatgptSettingsDesc")}
-          settingId="chatgpt-settings-card">
-          <ToggleRow
-            label={t("chatgptMarkdownFixLabel")}
-            description={t("chatgptMarkdownFixDesc")}
-            settingId="chatgpt-markdown-fix"
-            checked={settings.chatgpt?.markdownFix ?? false}
-            onChange={() =>
-              setSettings({
-                chatgpt: {
-                  ...settings.chatgpt,
-                  markdownFix: !settings.chatgpt?.markdownFix,
-                },
-              })
-            }
-          />
-
-          <ToggleRow
-            label={t("chatgptCodeBlockBatchMountLabel")}
-            description={t("chatgptCodeBlockBatchMountDesc")}
-            settingId="chatgpt-code-block-batch-mount"
-            checked={settings.chatgpt?.codeBlockBatchMount ?? true}
-            onChange={() =>
-              setSettings({
-                chatgpt: {
-                  ...settings.chatgpt,
-                  codeBlockBatchMount: !(settings.chatgpt?.codeBlockBatchMount ?? true),
-                },
-              })
-            }
-          />
-
-          <ToggleRow
-            label={t("chatgptStreamingRenderOptimizeLabel")}
-            description={t("chatgptStreamingRenderOptimizeDesc")}
-            settingId="chatgpt-streaming-render-optimize"
-            checked={settings.chatgpt?.streamingRenderOptimize ?? true}
-            onChange={() =>
-              setSettings({
-                chatgpt: {
-                  ...settings.chatgpt,
-                  streamingRenderOptimize: !(settings.chatgpt?.streamingRenderOptimize ?? true),
-                },
-              })
-            }
-          />
-
-          <ToggleRow
-            label={t("chatgptDisableBackdropBlurLabel")}
-            description={t("chatgptDisableBackdropBlurDesc")}
-            settingId="chatgpt-disable-backdrop-blur"
-            checked={settings.chatgpt?.disableBackdropBlur ?? false}
-            onChange={() =>
-              setSettings({
-                chatgpt: {
-                  ...settings.chatgpt,
-                  disableBackdropBlur: !settings.chatgpt?.disableBackdropBlur,
-                },
-              })
-            }
-          />
-        </SettingCard>
+      {/* ========== 专属设置分组 ========== */}
+      {hasExclusiveSettings && (
+        <>
+          <h2 className="settings-section-label">{t("siteExclusiveSettingsLabel")}</h2>
+          {selectedSite === SITE_IDS.GEMINI && <GeminiSettings />}
+          {selectedSite === SITE_IDS.AISTUDIO && <AIStudioSettings />}
+          {/* Claude 专属；siteId 传真实当前站点，用于「不在 Claude 站点」的操作门控 */}
+          {selectedSite === SITE_IDS.CLAUDE && <ClaudeSettings siteId={siteId} />}
+          {selectedSite === SITE_IDS.CHATGPT && <ChatGPTSettings />}
+        </>
       )}
 
       {showDisableSiteConfirm && (

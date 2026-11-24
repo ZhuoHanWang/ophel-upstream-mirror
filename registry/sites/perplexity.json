@@ -32,6 +32,7 @@
     "ru": "Добавляет в Perplexity функции Ophel для структуры (включая вопросы пользователя), базового экспорта, ширины чата, режима Zen, нового чата и вставки промптов."
   },
   "matches": ["https://www.perplexity.ai/*"],
+  "logoUrl": "https://perplexity.ai/favicon.svg",
   "theme": {
     "primary": "#016a71",
     "secondary": "#01838c"
@@ -54,16 +55,16 @@
     "prompt-insert"
   ],
   "selectors": {
-    "textarea": ["#ask-input[contenteditable='true']"],
+    "textarea": ["[data-lexical-editor='true']"],
     "responseContainer": ".scrollable-container .max-w-threadContentWidth",
-    "userQuery": ".flow-root .group.justify-end div.bg-subtle.rounded-2xl",
-    "assistantResponse": ".flow-root [data-renderer='lm']",
+    "userQuery": "[data-message-bubble='right']",
+    "assistantResponse": ".prose[data-renderer='lm']",
     "newChatButton": [
       "nav[class*='group/sidebar'] .relative.shrink-0 a[draggable='false']",
       "nav[class*='group/sidebar'] a[draggable='false'][href='/']"
     ],
     "scrollContainer": [".scrollable-container"],
-    "outlineExclude": [".flow-root .not-prose"]
+    "outlineExclude": [".not-prose"]
   },
   "input": {
     "mode": "contenteditable",
@@ -75,8 +76,8 @@
     "newTabPath": "/"
   },
   "export": {
-    "userQuerySelector": ".flow-root .group.justify-end div.bg-subtle.rounded-2xl",
-    "assistantResponseSelector": ".flow-root [data-renderer='lm']",
+    "userQuerySelector": "[data-message-bubble='right']",
+    "assistantResponseSelector": ".prose[data-renderer='lm']",
     "turnSelector": null,
     "useShadowDOM": false
   },

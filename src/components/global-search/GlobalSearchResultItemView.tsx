@@ -1,6 +1,8 @@
 import React from "react"
 
 import { PlatformIcon } from "~components/PlatformIcon"
+import { Tooltip } from "~components/ui"
+import { getReadableTextColor } from "~utils/color"
 
 import { splitGlobalSearchHighlightSegments } from "./highlight"
 import type { GlobalSearchMatchReason, GlobalSearchResultItem } from "./types"
@@ -81,6 +83,8 @@ export const GlobalSearchResultItemView = React.memo(
     const isOutlineQuery = isOutlineItem && Boolean(item.outlineTarget?.isUserQuery)
     const outlineRoleLabel = isOutlineQuery ? outlineRoleLabels.query : outlineRoleLabels.reply
     const showCodeOnMeta = Boolean(item.code) && !isOutlineItem
+    // 大纲行的面包屑只有「大纲 / 角色 / 层级」，已由分组标题、角色徽章和编号徽章表达，不再重复渲染
+    const showBreadcrumb = !isOutlineItem
     const fuzzyMatchField = item.fuzzyMatch?.field
     const fuzzyTitleIndexes = fuzzyMatchField === "title" ? item.fuzzyMatch?.indexes : undefined
     const fuzzyBreadcrumbIndexes =
@@ -98,6 +102,7 @@ export const GlobalSearchResultItemView = React.memo(
             label: matchReasonLabels[reason],
           }))
         : []
+    const showMeta = showBreadcrumb || matchReasonBadges.length > 0
 
     return (
       <div
@@ -112,8 +117,8 @@ export const GlobalSearchResultItemView = React.memo(
         } ${
           isOutlineItem
             ? isOutlineQuery
-              ? "outline-item outline-query"
-              : "outline-item outline-reply"
+              ? "settings-search-outline-item outline-query"
+              : "settings-search-outline-item outline-reply"
             : ""
         } ${isConversationItem ? "conversation-item" : ""}`.trim()}
         onMouseMove={onMouseMove}
@@ -132,31 +137,42 @@ export const GlobalSearchResultItemView = React.memo(
           onMouseLeave()
         }}
         onClick={onClick}>
-        <div className="settings-search-item-title" title={item.title}>
+        <div className="settings-search-item-title">
           {isTipItem ? (
             <div className="gs-tip-item-head">
               <span className="gs-tip-icon" aria-hidden="true">
                 💡
               </span>
-              <span className="settings-search-item-title-text">
-                {renderSearchHighlightedParts(item.title, "default", fuzzyTitleIndexes)}
-              </span>
+              <Tooltip
+                content={item.title}
+                showOnlyWhenTruncated
+                triggerStyle={{ display: "block", flex: 1, minWidth: 0 }}>
+                <span className="settings-search-item-title-text">
+                  {renderSearchHighlightedParts(item.title, "default", fuzzyTitleIndexes)}
+                </span>
+              </Tooltip>
             </div>
           ) : isOutlineItem ? (
             <div className="settings-search-outline-head">
               <span
-                className={`settings-search-outline-role ${isOutlineQuery ? "query" : "reply"}`}
-                title={outlineRoleLabel}>
-                {outlineRoleLabel}
+                className={`settings-search-outline-role ${isOutlineQuery ? "query" : "reply"}`}>
+                {renderSearchHighlightedParts(outlineRoleLabel)}
               </span>
               {item.code ? (
-                <span className="settings-search-outline-code" title={item.code}>
-                  {renderSearchHighlightedParts(item.code, "code", fuzzyCodeIndexes)}
-                </span>
+                <Tooltip content={item.code} showOnlyWhenTruncated>
+                  <span className="settings-search-outline-code">
+                    {renderSearchHighlightedParts(item.code, "code", fuzzyCodeIndexes)}
+                  </span>
+                </Tooltip>
               ) : null}
-              <span className="settings-search-item-title-text">
-                {renderSearchHighlightedParts(item.title, "default", fuzzyTitleIndexes)}
-              </span>
+              <Tooltip
+                content={item.title}
+                showOnlyWhenTruncated
+                triggerStyle={{ display: "block", flex: 1, minWidth: 0 }}>
+                <span className="settings-search-item-title-text">
+                  {renderSearchHighlightedParts(item.title, "default", fuzzyTitleIndexes)}
+                </span>
+              </Tooltip>
             </div>
           ) : isConversationItem && item.sourceSite ? (
             <div className="settings-search-conversation-head">
@@ -165,65 +181,91 @@ export const GlobalSearchResultItemView = React.memo(
                 size={14}
                 className="settings-search-conversation-site-icon"
               />
-              <span className="settings-search-item-title-text">
-                {renderSearchHighlightedParts(item.title, "default", fuzzyTitleIndexes)}
-              </span>
-              {item.sourceSite.isOffsite ? (
-                <span className="settings-search-offsite-badge" title={item.sourceSite.name}>
-                  {offsiteConversationLabel}
+              <Tooltip
+                content={item.title}
+                showOnlyWhenTruncated
+                triggerStyle={{ display: "block", flex: 1, minWidth: 0 }}>
+                <span className="settings-search-item-title-text">
+                  {renderSearchHighlightedParts(item.title, "default", fuzzyTitleIndexes)}
                 </span>
+              </Tooltip>
+              {item.sourceSite.isOffsite ? (
+                <Tooltip content={item.sourceSite.name}>
+                  <span className="settings-search-offsite-badge">{offsiteConversationLabel}</span>
+                </Tooltip>
               ) : null}
             </div>
           ) : (
-            <span className="settings-search-item-title-text">
-              {renderSearchHighlightedParts(item.title, "default", fuzzyTitleIndexes)}
-            </span>
+            <Tooltip
+              content={item.title}
+              showOnlyWhenTruncated
+              triggerStyle={{ display: "block", flex: 1, minWidth: 0 }}>
+              <span className="settings-search-item-title-text">
+                {renderSearchHighlightedParts(item.title, "default", fuzzyTitleIndexes)}
+              </span>
+            </Tooltip>
           )}
         </div>
         {item.snippet ? (
-          <div
-            className="settings-search-item-snippet"
-            title={`${promptSnippetPrefix}${item.snippet}`}>
-            {promptSnippetPrefix ? (
-              <span className="settings-search-item-snippet-prefix">{promptSnippetPrefix}</span>
+          <Tooltip
+            content={`${promptSnippetPrefix}${item.snippet}`}
+            showOnlyWhenTruncated
+            triggerStyle={{ display: "block" }}>
+            <div className="settings-search-item-snippet">
+              {promptSnippetPrefix ? (
+                <span className="settings-search-item-snippet-prefix">{promptSnippetPrefix}</span>
+              ) : null}
+              {renderSearchHighlightedParts(item.snippet, "default", fuzzySnippetIndexes)}
+            </div>
+          </Tooltip>
+        ) : null}
+        {showMeta ? (
+          <div className={`settings-search-item-meta ${showCodeOnMeta ? "" : "no-code"}`.trim()}>
+            <div className="settings-search-item-meta-left">
+              {showBreadcrumb ? (
+                <Tooltip content={item.breadcrumb} showOnlyWhenTruncated>
+                  <span className="settings-search-item-breadcrumb">
+                    {renderSearchHighlightedParts(
+                      item.breadcrumb,
+                      "default",
+                      fuzzyBreadcrumbIndexes,
+                    )}
+                  </span>
+                </Tooltip>
+              ) : null}
+              {item.category === "conversations" && item.tagBadges && item.tagBadges.length > 0 ? (
+                <div className="settings-search-tag-list">
+                  {item.tagBadges.map((tag) => (
+                    <Tooltip key={tag.id} content={tag.name} showOnlyWhenTruncated>
+                      <span
+                        className="settings-search-tag"
+                        style={{
+                          backgroundColor: tag.color,
+                          color: getReadableTextColor(tag.color),
+                        }}>
+                        {renderSearchHighlightedParts(tag.name, "tag")}
+                      </span>
+                    </Tooltip>
+                  ))}
+                </div>
+              ) : null}
+              {matchReasonBadges.length > 0 ? (
+                <div className="settings-search-match-reason-list">
+                  {matchReasonBadges.map((reasonBadge) => (
+                    <span key={reasonBadge.reason} className="settings-search-match-reason-badge">
+                      {reasonBadge.label}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            {showCodeOnMeta ? (
+              <Tooltip content={item.code!} showOnlyWhenTruncated>
+                <code>{renderSearchHighlightedParts(item.code!, "code", fuzzyCodeIndexes)}</code>
+              </Tooltip>
             ) : null}
-            {renderSearchHighlightedParts(item.snippet, "default", fuzzySnippetIndexes)}
           </div>
         ) : null}
-        <div className={`settings-search-item-meta ${showCodeOnMeta ? "" : "no-code"}`.trim()}>
-          <div className="settings-search-item-meta-left">
-            <span className="settings-search-item-breadcrumb" title={item.breadcrumb}>
-              {renderSearchHighlightedParts(item.breadcrumb, "default", fuzzyBreadcrumbIndexes)}
-            </span>
-            {item.category === "conversations" && item.tagBadges && item.tagBadges.length > 0 ? (
-              <div className="settings-search-tag-list">
-                {item.tagBadges.map((tag) => (
-                  <span
-                    key={tag.id}
-                    className="settings-search-tag"
-                    style={{ backgroundColor: tag.color }}
-                    title={tag.name}>
-                    {renderSearchHighlightedParts(tag.name, "tag")}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-            {matchReasonBadges.length > 0 ? (
-              <div className="settings-search-match-reason-list">
-                {matchReasonBadges.map((reasonBadge) => (
-                  <span key={reasonBadge.reason} className="settings-search-match-reason-badge">
-                    {reasonBadge.label}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-          </div>
-          {showCodeOnMeta ? (
-            <code title={item.code}>
-              {renderSearchHighlightedParts(item.code!, "code", fuzzyCodeIndexes)}
-            </code>
-          ) : null}
-        </div>
       </div>
     )
   },

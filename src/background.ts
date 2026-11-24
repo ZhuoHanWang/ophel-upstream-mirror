@@ -1,3 +1,11 @@
+import {
+  scheduleWebDAVBackup,
+  runScheduledWebDAVBackup,
+  WEBDAV_BACKUP_ALARM,
+  webdavBackupService,
+} from "~platform/extension/webdav-backup"
+import { fetchWebDAV } from "~platform/extension/webdav"
+import { isSiteMatchPatternOriginPattern } from "~adapters/declarative/match-pattern"
 import { DEFAULT_SHORTCUTS_SETTINGS } from "~constants/shortcuts"
 import {
   INSTALLED_SITE_PACKS_STORAGE_KEY,
@@ -13,6 +21,7 @@ import { SITE_PACK_ORIGIN_BINDINGS_STORAGE_KEY } from "~core/site-pack-storage-c
 import { extensionRegistryTransport } from "~platform/extension/registry-transport"
 import { createRuntimeSitePackRegistrationManager } from "~platform/extension/site-pack-registration-runtime"
 import { extensionStorage } from "~platform/extension/storage"
+import { extensionCapabilities } from "~platform/extension/browser-policy"
 import { APP_DISPLAY_NAME } from "~utils/config"
 import {
   MSG_CLEAR_ALL_DATA,
@@ -46,7 +55,9 @@ import {
   MSG_TEST_CLAUDE_TOKEN,
   MSG_WEBDAV_REQUEST,
   MSG_WAIT_COMPLETION_POLL,
+  MSG_WEBDAV_ACTION,
   type ExtensionMessage,
+  type RequestPermissionsMessage,
 } from "~utils/messaging"
 import {
   PERSISTED_SETTINGS_STORAGE_KEY,
@@ -70,6 +81,54 @@ const STATIC_OPHEL_TARGET_URLS = Array.from(
     (chrome.runtime.getManifest().content_scripts ?? []).flatMap((script) => script.matches ?? []),
   ),
 )
+
+// 卸载问卷：浏览器在用户移除扩展后自动打开该地址（Chrome/Edge/Firefox 支持，Safari 无效果）。
+// 参数仅携带版本、浏览器、界面语言与安装日期，不含任何用户标识。
+const UNINSTALL_SURVEY_PAGE_URL = "https://ophel.app/uninstall/"
+const INSTALL_DATE_STORAGE_KEY = "installDate"
+
+function detectBrowserName(): string {
+  const ua = navigator.userAgent
+  if (/edg\//i.test(ua)) return "edge"
+  if (/firefox\//i.test(ua)) return "firefox"
+  if (/safari\//i.test(ua) && !/chrom(e|ium)\//i.test(ua)) return "safari"
+  return "chrome"
+}
+
+// 首次后台启动时记录安装日期；存量用户从本次升级后的首次启动算起。
+// 返回安装日的 epoch day 供问卷页换算天数：URL 是静态存储的，相对天数会随
+// worker 休眠而过期，安装日期则始终准确。
+async function readInstallEpochDay(): Promise<number> {
+  const now = Date.now()
+  const stored = await localStorage.get<number>(INSTALL_DATE_STORAGE_KEY)
+  if (typeof stored === "number" && stored > 0 && stored <= now) {
+    return Math.floor(stored / 86_400_000)
+  }
+  await localStorage.set(INSTALL_DATE_STORAGE_KEY, now)
+  return Math.floor(now / 86_400_000)
+}
+
+async function buildUninstallSurveyUrl(): Promise<string> {
+  const params = new URLSearchParams({
+    v: chrome.runtime.getManifest().version,
+    b: detectBrowserName(),
+    l: chrome.i18n?.getUILanguage?.() || "en",
+  })
+  try {
+    params.set("i", String(await readInstallEpochDay()))
+  } catch (error) {
+    console.warn("[Ophel] Failed to read install date for uninstall survey:", error)
+  }
+  return `${UNINSTALL_SURVEY_PAGE_URL}?${params.toString()}`
+}
+
+if (extensionCapabilities.uninstallSurvey && typeof chrome.runtime.setUninstallURL === "function") {
+  void buildUninstallSurveyUrl()
+    .then((url) => chrome.runtime.setUninstallURL(url))
+    .catch((error) => {
+      console.warn("[Ophel] Failed to set uninstall survey URL:", error)
+    })
+}
 
 const remoteConfigManager = createRuntimeRemoteConfigManager(
   extensionStorage,
@@ -173,11 +232,15 @@ function scheduleRemoteConfigAlarmSetup() {
 }
 
 scheduleRemoteConfigAlarmSetup()
+scheduleWebDAVBackup()
 setTimeout(() => scheduleSitePackRegistrationReconciliation("background-init"), 0)
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local") return
-  if (changes[PERSISTED_SETTINGS_STORAGE_KEY]) scheduleRemoteConfigAlarmSetup()
+  if (changes[PERSISTED_SETTINGS_STORAGE_KEY]) {
+    scheduleRemoteConfigAlarmSetup()
+    scheduleWebDAVBackup()
+  }
   if (changes[INSTALLED_SITE_PACKS_STORAGE_KEY] || changes[SITE_PACK_ORIGIN_BINDINGS_STORAGE_KEY]) {
     scheduleSitePackRegistrationReconciliation("site-pack-state-changed")
   }
@@ -199,12 +262,15 @@ function decodeNotifId(notifId: string): { tabId: number; windowId: number } | n
 }
 
 async function focusTab(tabId: number) {
-  try {
-    const tab = await chrome.tabs.get(tabId)
-    await chrome.tabs.update(tabId, { active: true })
-    await chrome.windows.update(tab.windowId, { focused: true })
-  } catch (error) {
-    console.warn("[Ophel] Failed to focus notification tab:", error)
+  const tab = await chrome.tabs.get(tabId)
+  const targetWindow = await chrome.windows.get(tab.windowId)
+  if (targetWindow.state === "minimized") {
+    await chrome.windows.update(tab.windowId, { state: "normal" })
+  }
+  await chrome.tabs.update(tabId, { active: true })
+  const focusedWindow = await chrome.windows.update(tab.windowId, { focused: true })
+  if (!focusedWindow.focused) {
+    throw new Error(`Browser did not focus window ${tab.windowId}`)
   }
 }
 
@@ -214,7 +280,9 @@ if (chrome.notifications?.onClicked) {
   chrome.notifications.onClicked.addListener((notifId) => {
     const tab = decodeNotifId(notifId)
     if (tab) {
-      void focusTab(tab.tabId)
+      void focusTab(tab.tabId).catch((error) => {
+        console.error("[Ophel] Failed to focus notification tab:", error)
+      })
     }
     // MV3 returns Promise at runtime; cast to handle both callback/Promise signatures
     void Promise.resolve(chrome.notifications.clear(notifId)).catch(() => {
@@ -259,7 +327,11 @@ async function broadcastToTabs(tabs: chrome.tabs.Tab[], message: ExtensionMessag
 
 // 监听扩展安装/更新
 chrome.runtime.onInstalled.addListener(() => {
-  setupDynamicRules()
+  if (extensionCapabilities.declarativeNetRequest) {
+    void setupDynamicRules().catch((error) => {
+      console.error("[Ophel] Failed to initialize network rules:", error)
+    })
+  }
   scheduleRemoteConfigAlarmSetup()
   scheduleRemoteConfigCheck(false)
   scheduleSitePackRegistrationReconciliation("runtime-installed")
@@ -271,12 +343,13 @@ chrome.runtime.onStartup.addListener(() => {
 })
 
 chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === WEBDAV_BACKUP_ALARM) runScheduledWebDAVBackup()
   if (alarm.name === REMOTE_CONFIG_ALARM_NAME) {
     scheduleRemoteConfigCheck(false)
   }
 })
 
-chrome.runtime.onUpdateAvailable.addListener((details) => {
+chrome.runtime.onUpdateAvailable?.addListener((details) => {
   void (async () => {
     try {
       await broadcastToOphelTabs({
@@ -292,7 +365,11 @@ chrome.runtime.onUpdateAvailable.addListener((details) => {
 // 监听权限移除
 chrome.permissions.onRemoved.addListener(async (removed) => {
   scheduleSitePackRegistrationReconciliation("permission-removed")
-  if (removed.origins && removed.origins.includes("<all_urls>")) {
+  if (
+    extensionCapabilities.watermarkRemoval &&
+    removed.origins &&
+    removed.origins.includes("<all_urls>")
+  ) {
     // 获取当前设置
     const settings = await localStorage.get<Settings>("settings")
     if (settings && settings.content?.watermarkRemoval) {
@@ -434,6 +511,10 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
       return true
 
     case MSG_SHOW_NOTIFICATION: {
+      if (!extensionCapabilities.notifications || !chrome.notifications?.create) {
+        sendResponse({ success: false, error: "System notifications are unavailable" })
+        break
+      }
       // 将 tabId/windowId 编码进 notifId，SW 重启后点击通知仍可正确跳转
       const tabId = sender.tab?.id
       const windowId = sender.tab?.windowId
@@ -442,33 +523,45 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
           ? encodeNotifId(tabId, windowId)
           : `ophel|${crypto.randomUUID()}`
 
-      if (chrome.notifications?.create) {
-        chrome.notifications.create(
-          notifId,
-          {
-            type: "basic",
-            iconUrl: chrome.runtime.getURL("assets/icon.png"),
-            title: message.title || APP_DISPLAY_NAME,
-            message: message.body || "",
-            silent: true, // 禁用系统默认通知声音，由扩展自行播放自定义声音
-          },
-          () => {
-            if (chrome.runtime.lastError) {
-              console.error("[Ophel] Notification create failed:", chrome.runtime.lastError.message)
-            }
-          },
-        )
+      const options: chrome.notifications.NotificationOptions<true> = {
+        type: "basic",
+        iconUrl: chrome.runtime.getURL("assets/icon.png"),
+        title: message.title || APP_DISPLAY_NAME,
+        message: message.body || "",
       }
+      // Firefox 不支持 silent；其他浏览器由扩展播放自定义声音。
+      if (!/firefox/i.test(navigator.userAgent)) options.silent = true
+      chrome.notifications.create(notifId, options, () => {
+        if (chrome.runtime.lastError) {
+          console.error("[Ophel] Notification create failed:", chrome.runtime.lastError.message)
+        }
+      })
       sendResponse({ success: true })
       break
     }
 
-    case MSG_FOCUS_TAB:
-      if (sender.tab?.id) {
-        void focusTab(sender.tab.id)
+    case MSG_FOCUS_TAB: {
+      if (!extensionCapabilities.windowFocus) {
+        sendResponse({ success: false, error: "Automatic window focus is unavailable in Safari" })
+        break
       }
-      sendResponse({ success: true })
+      const tabId = sender.tab?.id
+      if (tabId === undefined) {
+        sendResponse({ success: false, error: "Window focus requires a sender tab" })
+        break
+      }
+      void focusTab(tabId).then(
+        () => sendResponse({ success: true }),
+        (error) => {
+          console.error("[Ophel] Failed to focus completion tab:", error)
+          sendResponse({
+            success: false,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        },
+      )
       break
+    }
 
     case MSG_CHECK_REMOTE_CONFIG:
       if (message.force !== undefined && typeof message.force !== "boolean") {
@@ -597,10 +690,12 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
             throw new Error(`Blocked proxy fetch: private address ${hostname}`)
           }
 
-          // 确保规则已设置
-          const rules = await chrome.declarativeNetRequest.getDynamicRules()
-          if (!rules || rules.length === 0 || !rules.find((r) => r.id === 1001)) {
-            await setupDynamicRules()
+          // Safari 保留普通代理请求，不依赖请求头改写增强。
+          if (extensionCapabilities.declarativeNetRequest) {
+            const rules = await chrome.declarativeNetRequest.getDynamicRules()
+            if (!rules || rules.length === 0 || !rules.find((r) => r.id === 1001)) {
+              await setupDynamicRules()
+            }
           }
 
           // 携带credentials以便访问需要认证的图片资源
@@ -633,6 +728,20 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
       })()
       break
 
+    case MSG_WEBDAV_ACTION:
+      void webdavBackupService
+        .runManual(message.action, message.config, message.fileName)
+        .then(sendResponse)
+        .catch((error) =>
+          sendResponse({
+            success: false,
+            messageKey:
+              message.action === "download" ? "webdavDownloadFailed" : "webdavUploadFailed",
+            messageArgs: { detail: String(error) },
+          }),
+        )
+      break
+
     case MSG_WEBDAV_REQUEST:
       ;(async () => {
         try {
@@ -645,11 +754,7 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
             fetchHeaders["Authorization"] = `Basic ${credentials}`
           }
 
-          const response = await fetch(url, {
-            method,
-            headers: fetchHeaders,
-            body: body || undefined,
-          })
+          const response = await fetchWebDAV(method, url, body, fetchHeaders)
 
           // 获取响应文本
           const responseText = await response.text()
@@ -794,7 +899,7 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
       ;(async () => {
         try {
           // 支持 permType 或从 origins/permissions 推断类型
-          const VALID_PERM_TYPES = ["allUrls", "notifications", "cookies"] as const
+          const VALID_PERM_TYPES = ["allUrls", "webdavOrigin", "notifications", "cookies"] as const
           let permType: string = (message as any).permType
           if (!permType) {
             const { origins, permissions } = message as any
@@ -812,9 +917,15 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
           if (!VALID_PERM_TYPES.includes(permType as any)) {
             permType = "allUrls"
           }
-          const url = chrome.runtime.getURL(
-            `tabs/perm-request.html?type=${encodeURIComponent(permType)}`,
-          )
+          const params = new URLSearchParams({ type: permType })
+          if (permType === "webdavOrigin") {
+            const { origins } = message as RequestPermissionsMessage
+            if (origins?.length !== 1 || !isSiteMatchPatternOriginPattern(origins[0])) {
+              throw new Error("WebDAV permission request requires one valid server origin")
+            }
+            params.set("origin", origins[0])
+          }
+          const url = chrome.runtime.getURL(`tabs/perm-request.html?${params.toString()}`)
 
           // 获取当前窗口信息以计算居中位置
           const currentWindow = await chrome.windows.getCurrent()

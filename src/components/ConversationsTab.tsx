@@ -5,13 +5,16 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
+import { SYNC_TARGET_HINT_STORAGE_KEY } from "~constants/storage-keys"
 import type { Conversation, ConversationManager, Folder, Tag } from "~core/conversation-manager"
 import { platform } from "~platform"
 import { useConversationsStore } from "~stores/conversations-store"
 import { useFoldersStore } from "~stores/folders-store"
 import { useSettingsStore } from "~stores/settings-store"
 import { useTagsStore } from "~stores/tags-store"
+import { getReadableTextColor } from "~utils/color"
 import { getCurrentLang, t } from "~utils/i18n"
+import { localStorage as appStorage } from "~utils/storage"
 import { showToast } from "~utils/toast"
 
 import {
@@ -53,6 +56,8 @@ import { SelectDropdown, Tooltip } from "~components/ui"
 interface ConversationsTabProps {
   manager: ConversationManager
   onInteractionStateChange?: (isActive: boolean) => void
+  // 在当前页切换到所点会话后调用；触屏抽屉据此收起
+  onConversationOpen?: () => void
 }
 
 interface SearchResult {
@@ -147,6 +152,7 @@ const getSafeConversationOpenUrl = (conv: Conversation): string | null => {
 export const ConversationsTab: React.FC<ConversationsTabProps> = ({
   manager,
   onInteractionStateChange,
+  onConversationOpen,
 }) => {
   // 设置 - 使用 Zustand store，确保设置变更实时生效
   const { settings } = useSettingsStore()
@@ -178,13 +184,8 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
   const [isNarrowLayout, setIsNarrowLayout] = useState(false)
   const currentLang = getCurrentLang()
 
-  const isConversationUnsupported = !manager.siteAdapter.hasFeatureCapability("conversation-list")
-  const unsupportedSiteLabel = manager.siteAdapter.getName() || manager.siteAdapter.getSiteId()
-  const unsupportedTitle = t("conversationsUnsupportedTitle", { site: unsupportedSiteLabel })
-  const unsupportedDesc = t("conversationsUnsupportedDesc")
-  const unsupportedSync = t("conversationsUnsupportedSync", { site: unsupportedSiteLabel })
-
-  const showUnsupportedMask = isConversationUnsupported
+  const [syncTargetHintSeen, setSyncTargetHintSeen] = useState<boolean | null>(null)
+  const showSyncHint = syncTargetHintSeen === false
 
   // 对话框和菜单
   const [dialog, setDialog] = useState<DialogType>(null)
@@ -367,17 +368,20 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
     [manager, selectedIds],
   )
 
-  // 列表菜单的导出统一交给 App 层的导出选项弹窗（或按设置一键直出）
+  // 列表菜单的导出统一交给 App 层：由它按目标对话选择路径（直接导出、后台导出或先打开再导出），
+  // 再弹出导出选项弹窗或按设置一键直出
   const openExportDialog = useCallback(
     (conv?: Conversation) => {
       const convId = getCurrentExportConversationId(conv)
-      if (!convId || manager.siteAdapter.getSessionId() !== convId) {
+      if (!convId) {
         showToast(t("exportNeedOpenFirst"))
         return
       }
-      window.dispatchEvent(new CustomEvent("ophel:openExportDialog"))
+      window.dispatchEvent(
+        new CustomEvent("ophel:openExportDialog", { detail: { conversationId: convId } }),
+      )
     },
-    [getCurrentExportConversationId, manager],
+    [getCurrentExportConversationId],
   )
 
   // 标签被删除后清理失效的筛选 id，避免列表被不可见的筛选条件清空
@@ -477,12 +481,37 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
   const [visibleCounts, setVisibleCounts] = useState<Record<string, number>>({})
   const loadMoreSentinelRefs = useRef<Map<string, HTMLDivElement | null>>(new Map())
 
+  useEffect(() => {
+    let cancelled = false
+    appStorage
+      .get<boolean>(SYNC_TARGET_HINT_STORAGE_KEY)
+      .then((seen) => {
+        if (!cancelled) setSyncTargetHintSeen(Boolean(seen))
+      })
+      .catch(() => {
+        if (!cancelled) setSyncTargetHintSeen(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const markSyncHintSeen = useCallback(() => {
+    setSyncTargetHintSeen(true)
+    appStorage.set(SYNC_TARGET_HINT_STORAGE_KEY, true).catch(() => {
+      // 存储不可用时只在本次会话隐藏提示
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!showSyncHint) return
+    const timer = window.setTimeout(markSyncHintSeen, 12000)
+    return () => window.clearTimeout(timer)
+  }, [showSyncHint, markSyncHintSeen])
+
   // 同步
   const handleSync = useCallback(async () => {
-    if (isConversationUnsupported) {
-      showToast(unsupportedSync)
-      return
-    }
+    markSyncHintSeen()
     setSyncing(true)
     try {
       const loadResult = await manager.siteAdapter?.loadAllConversations?.()
@@ -496,19 +525,32 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
       loadData()
       if (sidebarCount === 0) {
         showToast(t("conversationsSyncNoSidebarItems"))
-      } else {
+        return
+      }
+
+      const targetFolder = folders.find((folder) => folder.id === lastUsedFolderId)
+      const targetFolderName = targetFolder
+        ? getFolderDisplayName(targetFolder)
+        : getInboxDisplayName()
+
+      if (newCount > 0) {
         showToast(
-          t("conversationsSyncResult")
-            .replace("{scanned}", String(sidebarCount))
-            .replace("{added}", String(newCount))
-            .replace("{updated}", String(updatedCount))
-            .replace("{deleted}", String(deletedCount)),
+          t("conversationsSyncResult", {
+            added: String(newCount),
+            folder: targetFolderName,
+          }),
         )
+      } else if (deletedCount > 0) {
+        showToast(t("conversationsSyncRemoved", { removed: String(deletedCount) }))
+      } else if (updatedCount > 0) {
+        showToast(t("conversationsSyncUpdated", { updated: String(updatedCount) }))
+      } else {
+        showToast(t("conversationsSyncNoChange", { folder: targetFolderName }))
       }
     } finally {
       setSyncing(false)
     }
-  }, [isConversationUnsupported, unsupportedSync, manager, lastUsedFolderId, loadData])
+  }, [manager, lastUsedFolderId, loadData, folders, markSyncHintSeen])
 
   // 定位当前对话
   const handleLocate = useCallback(() => {
@@ -697,8 +739,9 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
 
       // 使用适配器的 navigateToConversation 方法（SPA 导航）
       manager.siteAdapter?.navigateToConversation(conv.id, conv.url)
+      onConversationOpen?.()
     },
-    [batchMode, handleBatchSelect, manager],
+    [batchMode, handleBatchSelect, manager, onConversationOpen],
   )
 
   const handleOpenConversationInNewTab = useCallback((conv: Conversation) => {
@@ -799,53 +842,9 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
           overflow: "hidden",
           position: "relative",
         }}>
-        {showUnsupportedMask && (
-          <div className="conversations-unsupported-mask" aria-hidden="true">
-            <div className="conversations-unsupported-card">
-              <div className="conversations-unsupported-icon">!</div>
-              <div className="conversations-unsupported-title">{unsupportedTitle}</div>
-              <div className="conversations-unsupported-desc">{unsupportedDesc}</div>
-            </div>
-          </div>
-        )}
         {/* 工具栏 */}
         <div className="conversations-toolbar gh-panel-toolbar">
-          {/* 1. 同步按钮 */}
-          <Tooltip content={t("conversationsSync")}>
-            <button
-              type="button"
-              className="conversations-toolbar-btn gh-panel-icon-btn sync"
-              disabled={syncing || isConversationUnsupported}
-              aria-label={t("conversationsSync")}
-              onClick={handleSync}>
-              {syncing ? <HourglassIcon size={18} /> : <SyncIcon size={18} />}
-            </button>
-          </Tooltip>
-
-          {/* 2. 定位按钮 */}
-          <Tooltip content={t("conversationsLocate")}>
-            <button
-              type="button"
-              className="conversations-toolbar-btn gh-panel-icon-btn locate"
-              aria-label={t("conversationsLocate")}
-              onClick={handleLocate}>
-              <LocateIcon size={18} />
-            </button>
-          </Tooltip>
-
-          {/* 3. 批量模式 */}
-          <Tooltip content={t("conversationsBatchMode")}>
-            <button
-              type="button"
-              className={`conversations-toolbar-btn gh-panel-icon-btn batch-mode ${batchMode ? "active" : ""}`}
-              aria-label={t("conversationsBatchMode")}
-              aria-pressed={batchMode}
-              onClick={toggleBatchMode}>
-              <BatchIcon size={18} />
-            </button>
-          </Tooltip>
-
-          {/* 4. 新建文件夹 */}
+          {/* 1. 新建文件夹 */}
           <Tooltip content={t("conversationsAddFolder")}>
             <button
               type="button"
@@ -859,10 +858,46 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
             </button>
           </Tooltip>
 
-          {/* 5. 同步目标文件夹（辅助配置，靠右弱化展示） */}
+          {/* 2. 批量模式 */}
+          <Tooltip content={t("conversationsBatchMode")}>
+            <button
+              type="button"
+              className={`conversations-toolbar-btn gh-panel-icon-btn ${batchMode ? "active-subtle" : ""}`}
+              aria-label={t("conversationsBatchMode")}
+              aria-pressed={batchMode}
+              onClick={toggleBatchMode}>
+              <BatchIcon size={18} />
+            </button>
+          </Tooltip>
+
+          {/* 3. 定位当前对话 */}
           <Tooltip
-            content={t("conversationsSelectFolder")}
-            triggerStyle={{ marginLeft: "auto", flex: 1, minWidth: 0 }}>
+            content={t("conversationsLocate")}
+            triggerClassName="conversations-narrow-optional">
+            <button
+              type="button"
+              className="conversations-toolbar-btn gh-panel-icon-btn locate"
+              aria-label={t("conversationsLocate")}
+              onClick={handleLocate}>
+              <LocateIcon size={18} />
+            </button>
+          </Tooltip>
+
+          <span className="conversations-toolbar-divider" aria-hidden="true" />
+
+          {/* 4. 同步与目标文件夹：左侧执行，右侧选择落点 */}
+          <div className="conversations-sync-group">
+            <Tooltip content={t("conversationsSyncTooltip")}>
+              <button
+                type="button"
+                className="conversations-toolbar-btn gh-panel-icon-btn sync"
+                disabled={syncing}
+                aria-label={t("conversationsSync")}
+                onClick={handleSync}>
+                {syncing ? <HourglassIcon size={18} /> : <SyncIcon size={18} />}
+              </button>
+            </Tooltip>
+
             <SelectDropdown
               className="conversations-folder-select-dropdown"
               buttonClassName="conversations-folder-select"
@@ -871,15 +906,48 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
               options={folderSelectOptions}
               value={lastUsedFolderId}
               ariaLabel={t("conversationsSelectFolder")}
-              buttonTitle={null}
-              onOpenChange={setIsFolderSelectOpen}
+              buttonTitle={t("conversationsSelectFolder")}
+              menuHeader={
+                <>
+                  <FolderMoveIcon size={12} />
+                  <span>{t("conversationsSyncFolderMenuTitle")}</span>
+                </>
+              }
+              onOpenChange={(open) => {
+                setIsFolderSelectOpen(open)
+                if (open) markSyncHintSeen()
+              }}
               onChange={(selectedFolderId) => {
+                if (selectedFolderId === lastUsedFolderId) return
                 setLastUsedFolderId(selectedFolderId)
                 manager.setLastUsedFolder(selectedFolderId)
+                markSyncHintSeen()
+                const selectedFolder = folders.find((folder) => folder.id === selectedFolderId)
+                showToast(
+                  t("conversationsSyncTargetChanged", {
+                    folder: selectedFolder
+                      ? getFolderDisplayName(selectedFolder)
+                      : getInboxDisplayName(),
+                  }),
+                )
               }}
             />
-          </Tooltip>
+          </div>
         </div>
+
+        {/* 首次使用提示：解释同步落点，只出现一次 */}
+        {showSyncHint && (
+          <div className="conversations-sync-hint" role="note">
+            <span className="conversations-sync-hint-text">{t("conversationsEmptyHint")}</span>
+            <button
+              type="button"
+              className="conversations-sync-hint-close"
+              aria-label={t("close")}
+              onClick={markSyncHintSeen}>
+              <ClearIcon size={14} />
+            </button>
+          </div>
+        )}
 
         {/* 搜索栏 */}
         <div className="conversations-search-bar">
@@ -937,7 +1005,7 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
                   {tags.length === 0 ? (
                     <div
                       className="conversations-tag-filter-item"
-                      style={{ color: "var(--gh-text-tertiary, #9ca3af)", cursor: "default" }}>
+                      style={{ color: "var(--gh-text-tertiary, #8d94a1)", cursor: "default" }}>
                       {t("conversationsNoTags")}
                     </div>
                   ) : (
@@ -988,16 +1056,14 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
             </Tooltip>
           </div>
 
-          {/* 搜索结果计数 */}
-          {searchResult && (
-            <div className="conversations-result-bar visible">
-              {searchResult.totalCount} {t("conversationsSearchResult")}
-            </div>
-          )}
-
-          {/* 活动筛选胶囊：置顶 / 标签筛选可单独移除 */}
-          {(filterPinned || filterTagIds.size > 0) && (
+          {/* 结果数 + 活动筛选胶囊：置顶 / 标签筛选可单独移除 */}
+          {(searchResult || filterPinned || filterTagIds.size > 0) && (
             <div className="conversations-filter-chips">
+              {searchResult && (
+                <span className="conversations-result-count">
+                  {searchResult.totalCount} {t("conversationsSearchResult")}
+                </span>
+              )}
               {filterPinned && (
                 <button
                   type="button"
@@ -1214,7 +1280,11 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
                         {folder.icon}
                       </span>
 
-                      <Tooltip content={folderName} showOnlyWhenTruncated>
+                      {/* 触发层默认按全文撑宽，允许收缩后长文件夹名才会显示省略号，不压住右侧计数和菜单 */}
+                      <Tooltip
+                        content={folderName}
+                        showOnlyWhenTruncated
+                        triggerStyle={{ minWidth: 0 }}>
                         <span className="conversations-folder-name">
                           {searchQuery && searchResult?.folderMatches.has(folder.id)
                             ? highlightText(folderName, searchQuery)
@@ -1226,13 +1296,10 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
                     <div className="conversations-folder-controls">
                       <span className="conversations-folder-count">({count})</span>
 
+                      {/* 收件箱也有菜单（只含“全选此文件夹”），重命名、删除由 FolderMenu 按 isDefault 隐藏 */}
                       <button
                         className="conversations-folder-menu-btn"
-                        style={{
-                          userSelect: "none",
-                          visibility: folder.isDefault ? "hidden" : "visible",
-                          pointerEvents: folder.isDefault ? "none" : "auto",
-                        }}
+                        style={{ userSelect: "none" }}
                         onClick={(e) => {
                           e.stopPropagation()
                           onInteractionStateChange?.(true)
@@ -1257,7 +1324,18 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
                         if (allConvs.length === 0) {
                           return (
                             <div className="conversations-list-empty">
-                              {t("conversationsEmpty")}
+                              <span>{t("conversationsEmpty")}</span>
+                              {folder.id === lastUsedFolderId &&
+                                Object.keys(conversations).length === 0 &&
+                                !searchResult && (
+                                  <button
+                                    type="button"
+                                    className="conversations-empty-sync"
+                                    disabled={syncing}
+                                    onClick={handleSync}>
+                                    {syncing ? t("conversationsSyncing") : t("conversationsSync")}
+                                  </button>
+                                )}
                             </div>
                           )
                         }
@@ -1336,7 +1414,12 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
             <div className="conversations-batch-btns">
               {/* 导出只支持单条对话，仅在选中 1 个时展示 */}
               {selectedIds.size === 1 && (
-                <Tooltip content={t("batchExport")}>
+                <Tooltip
+                  content={t(
+                    manager.getConversationExportRoute(Array.from(selectedIds)[0]) === "open-first"
+                      ? "exportOpenAndExportMenuItem"
+                      : "batchExport",
+                  )}>
                   <button className="conversations-batch-btn" onClick={() => openExportDialog()}>
                     <ExportIcon size={16} />
                   </button>
@@ -1604,6 +1687,9 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
             setMenu(null)
             openExportDialog(conv)
           }}
+          exportOpensConversation={
+            manager.getConversationExportRoute(menu.conv.id) === "open-first"
+          }
           onDelete={() => {
             setMenu(null)
             setDialog({
@@ -1750,7 +1836,7 @@ const ConversationItem = React.memo<ConversationItemProps>(
                   <span
                     key={tag.id}
                     className="conversations-tag"
-                    style={{ backgroundColor: tag.color }}>
+                    style={{ backgroundColor: tag.color, color: getReadableTextColor(tag.color) }}>
                     {tag.name}
                   </span>
                 ))}
@@ -1782,16 +1868,17 @@ const ConversationItem = React.memo<ConversationItemProps>(
         </div>
 
         <div className="conversations-item-meta">
-          <button
-            className="conversations-item-menu-btn"
-            title={t("more")}
-            onClick={(e) => {
-              e.stopPropagation()
-              onInteractionStateChange?.(true)
-              onMenuChange({ type: "conversation", conv, anchorEl: e.currentTarget })
-            }}>
-            <MoreHorizontalIcon size={20} />
-          </button>
+          <Tooltip content={t("more")}>
+            <button
+              className="conversations-item-menu-btn"
+              onClick={(e) => {
+                e.stopPropagation()
+                onInteractionStateChange?.(true)
+                onMenuChange({ type: "conversation", conv, anchorEl: e.currentTarget })
+              }}>
+              <MoreHorizontalIcon size={20} />
+            </button>
+          </Tooltip>
         </div>
       </div>
     )
