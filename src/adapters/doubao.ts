@@ -60,6 +60,7 @@ import {
 import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/exporter"
 import { t } from "~utils/i18n"
 import { EVENT_OUTLINE_DATA_UPDATED } from "~utils/messaging"
+import { runAfterThemeTransition } from "~utils/theme-transition"
 
 import {
   SiteAdapter,
@@ -642,18 +643,9 @@ export class DoubaoAdapter extends SiteAdapter {
   }
 
   navigateToConversation(id: string, url?: string): boolean {
-    const link = this.getConversationRows().find(
-      (candidate) => this.extractConversationId(candidate) === id,
-    )
-    if (this.config.conversation.navigationStrategy === "click-item" && link) {
-      link.click()
-      return true
-    }
-    // 降级：优先 history 导航免刷新（路由响应 popstate，已实测），失败再整页刷新
     const targetUrl = url || this.getConversationUrl(id)
     if (this.navigateViaHistory(targetUrl)) return true
-    window.location.href = targetUrl
-    return true
+    return super.navigateToConversation(id, targetUrl)
   }
 
   getSidebarScrollContainer(): Element | null {
@@ -2945,20 +2937,22 @@ export class DoubaoAdapter extends SiteAdapter {
 
       applyDoubaoThemeDom(resolvedMode)
 
-      // 与真实 storage 事件语义对齐：仅在值变化时派发，避免 ThemeManager 无谓 reconcile
+      // 与真实 storage 事件语义对齐：仅在值变化时派发，过渡窗口内延后至动画结束后派发
       if (
         previousValue !== targetMode &&
         typeof window !== "undefined" &&
         typeof window.dispatchEvent === "function"
       ) {
-        window.dispatchEvent(
-          new StorageEvent("storage", {
-            key: DOUBAO_THEME_STORAGE_KEY,
-            oldValue: previousValue,
-            newValue: targetMode,
-            storageArea: localStorage,
-          }),
-        )
+        runAfterThemeTransition(() => {
+          window.dispatchEvent(
+            new StorageEvent("storage", {
+              key: DOUBAO_THEME_STORAGE_KEY,
+              oldValue: previousValue,
+              newValue: targetMode,
+              storageArea: localStorage,
+            }),
+          )
+        }, `storage:${DOUBAO_THEME_STORAGE_KEY}`)
       }
 
       return true
@@ -2979,10 +2973,6 @@ export class DoubaoAdapter extends SiteAdapter {
 
   getStopButtonSelectors(): string[] {
     return [...this.config.selectors.stopButton]
-  }
-
-  getNewChatButtonSelectors(): string[] {
-    return [...this.config.selectors.newChatButton]
   }
 
   getSubmitButtonSelectors(): string[] {

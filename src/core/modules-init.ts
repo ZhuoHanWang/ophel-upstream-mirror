@@ -1,7 +1,7 @@
 /**
  * 共享模块初始化逻辑
  *
- * 抽取自 contents/main.ts, 供浏览器扩展和油猴脚本复用
+ * 扩展端由 extension-bootstrap 调用，供浏览器扩展和油猴脚本复用
  * 避免代码重复维护
  */
 
@@ -92,7 +92,7 @@ let modules: ModuleInstances = {
 }
 
 let readingHistoryAutoStartTimer: ReturnType<typeof setTimeout> | null = null
-let assistantMermaidInitPromise: Promise<void> | null = null
+let hostThemeSyncTimer: ReturnType<typeof setTimeout> | null = null
 
 const startCoreModule = (module: Pick<CoreModule, "start">): void => {
   module.start()
@@ -110,8 +110,9 @@ function isAssistantMermaidEnabled(settings: Settings): boolean {
   return settings.content?.assistantMermaid ?? false
 }
 
-export async function initAssistantMermaidRenderer(ctx: ModulesContext): Promise<void> {
+export function initAssistantMermaidRenderer(ctx: ModulesContext): void {
   const { adapter, settings } = ctx
+  if (ctx.isStale?.()) return
 
   if (adapter.getAssistantMermaidSupportMode() !== "fallback") {
     modules.assistantMermaidRenderer?.stop()
@@ -129,27 +130,7 @@ export async function initAssistantMermaidRenderer(ctx: ModulesContext): Promise
     return
   }
 
-  if (!assistantMermaidInitPromise) {
-    assistantMermaidInitPromise = (async () => {
-      if (adapter.getAssistantMermaidSupportMode() !== "fallback") {
-        return
-      }
-
-      if (!isAssistantMermaidEnabled(getSettingsState())) {
-        return
-      }
-
-      if (!modules.assistantMermaidRenderer) {
-        modules.assistantMermaidRenderer = new AssistantMermaidRenderer(adapter, true)
-      } else {
-        modules.assistantMermaidRenderer.updateSettings(true)
-      }
-    })().finally(() => {
-      assistantMermaidInitPromise = null
-    })
-  }
-
-  await assistantMermaidInitPromise
+  modules.assistantMermaidRenderer = new AssistantMermaidRenderer(adapter, true)
 }
 
 /**
@@ -203,9 +184,9 @@ export async function syncHostThemeWithSettings(ctx: ModulesContext): Promise<vo
   const adapterDetectedMode = adapter.detectHostThemeMode()
   const htmlHasDark = document.documentElement.classList.contains("dark")
   const htmlHasLight = document.documentElement.classList.contains("light")
-  const bodyClass = document.body.className
+  const bodyClass = document.body?.className || ""
   const bodyHasDarkTheme = /\bdark-theme\b/i.test(bodyClass)
-  const pageColorScheme = document.body.style.colorScheme
+  const pageColorScheme = document.body?.style?.colorScheme || ""
 
   // 判断页面实际主题
   let actualPageTheme: "light" | "dark" = "light"
@@ -255,7 +236,7 @@ export function initMarkdownFixer(ctx: ModulesContext): void {
   if (config && enabled) {
     modules.markdownFixer = new MarkdownFixer(config)
     modules.markdownFixer.start()
-    console.warn(`[Ophel] MarkdownFixer started for ${adapter.getName()}`)
+    console.debug(`[Ophel] MarkdownFixer started for ${adapter.getName()}`)
   }
 }
 
@@ -346,7 +327,21 @@ export function initWatermarkRemover(ctx: ModulesContext): void {
   syncWatermarkRemover(settings, siteId)
 }
 
+function setAIStudioWatermarkBlockerEnabled(enabled: boolean): void {
+  if (document.documentElement) {
+    document.documentElement.dataset.ophelAistudioWatermarkBlock = enabled ? "1" : "0"
+  }
+  window.postMessage({ type: "OPHEL_AISTUDIO_WATERMARK_TOGGLE", enabled }, "*")
+}
+
+function syncAIStudioWatermarkBlocker(settings: Settings, siteId: string): void {
+  if (siteId !== SITE_IDS.AISTUDIO) return
+  setAIStudioWatermarkBlockerEnabled(Boolean(settings.aistudio?.removeWatermark))
+}
+
 function syncWatermarkRemover(settings: Settings, siteId: string): void {
+  syncAIStudioWatermarkBlocker(settings, siteId)
+
   if (siteId !== SITE_IDS.GEMINI && siteId !== SITE_IDS.GEMINI_ENTERPRISE) return
 
   if (!platform.hasCapability("watermarkRemoval") || !settings.content?.watermarkRemoval) {
@@ -489,9 +484,19 @@ export async function initCoreModules(ctx: ModulesContext): Promise<ModuleInstan
   // 1. 主题管理 (优先应用)
   initThemeManager(ctx)
 
-  // 延迟同步页面主题
-  setTimeout(() => {
-    if (!isAborted()) void syncHostThemeWithSettings(ctx)
+  // 延迟同步页面主题（实时读取最新设置并持有定时器句柄以便销毁时清理）
+  if (hostThemeSyncTimer) {
+    clearTimeout(hostThemeSyncTimer)
+    hostThemeSyncTimer = null
+  }
+  hostThemeSyncTimer = setTimeout(() => {
+    hostThemeSyncTimer = null
+    if (!isAborted()) {
+      void syncHostThemeWithSettings({
+        ...ctx,
+        settings: getSettingsState(),
+      })
+    }
   }, 1000)
 
   // 2. Markdown 修复
@@ -531,7 +536,7 @@ export async function initCoreModules(ctx: ModulesContext): Promise<ModuleInstan
   initUserQueryMarkdownRenderer(ctx)
 
   // 12. AI 回复 Mermaid 渲染
-  await initAssistantMermaidRenderer(ctx)
+  initAssistantMermaidRenderer(ctx)
   if (isAborted()) return modules
 
   // 13. ChatGPT 长对话渲染性能优化
@@ -546,9 +551,46 @@ export async function initCoreModules(ctx: ModulesContext): Promise<ModuleInstan
 export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
   const { adapter, siteId } = ctx
   const siteSettingsKey = adapter.getSiteSettingsKey()
-  let lastLanguage = getSettingsState().language
+  // 使用 initCoreModules 初始化各模块时所用的 ctx.settings 作为差量基线，避免异步初始化窗口内漏掉变更
+  const initialSettings = ctx.settings
+  const initialSiteTheme = getSiteTheme(initialSettings, siteSettingsKey)
+  let lastLanguage = initialSettings.language
+  let lastSyncNativePageTheme = initialSettings.theme?.syncNativePageTheme ?? true
+  let lastLightStyleId = initialSiteTheme.lightStyleId || "google-gradient"
+  let lastDarkStyleId = initialSiteTheme.darkStyleId || "classic-dark"
+  let lastPageWidthKey = JSON.stringify(getSitePageWidth(initialSettings, siteSettingsKey))
+  let lastUserQueryWidthKey = JSON.stringify(
+    getSiteUserQueryWidth(initialSettings, siteSettingsKey),
+  )
+  let lastZenModeKey = JSON.stringify(getSiteZenMode(initialSettings, siteSettingsKey))
+  let lastCleanModeEnabled =
+    Boolean(adapter.getCleanModeConfig()) &&
+    getSiteCleanMode(initialSettings, siteSettingsKey).enabled
+  let lastPanelAvoidanceEnabled =
+    Boolean(adapter.getPanelAvoidanceConfig()) &&
+    getSitePanelAvoidance(initialSettings, siteSettingsKey).enabled
+  let lastPanelExpanded = initialSettings.panel?.panelExpanded
+  let lastPanelMode = initialSettings.panel?.panelMode
+  let lastAutoHideInputEnabled =
+    Boolean(adapter.getAutoHideInputConfig()) &&
+    getSiteAutoHideInput(initialSettings, siteSettingsKey).enabled
+  let lastModelLockKey = JSON.stringify(getSiteModelLock(initialSettings, siteSettingsKey))
+  let lastPreventAutoScroll = Boolean(initialSettings.panel?.preventAutoScroll)
+  let lastMarkdownFixEnabled = getSiteMarkdownFix(initialSettings, siteId)
+  let lastAIStudioRemoveWatermark = Boolean(initialSettings.aistudio?.removeWatermark)
+  let lastContentWatermarkRemoval = Boolean(initialSettings.content?.watermarkRemoval)
+  let lastTabKey = JSON.stringify(initialSettings.tab)
+  let lastUsageMonitorKey = JSON.stringify(initialSettings.usageMonitor)
+  let lastReadingHistoryKey = JSON.stringify(initialSettings.readingHistory)
+  let lastContentKey = JSON.stringify(initialSettings.content)
+  let lastUserQueryMarkdownEnabled = initialSettings.content?.userQueryMarkdown ?? true
+  let lastAssistantMermaidEnabled = isAssistantMermaidEnabled(initialSettings)
+  let lastChatGptKey = JSON.stringify(initialSettings.chatgpt)
 
-  return subscribeSettings((newSettings: Settings) => {
+  const handleSettingsUpdate = (newSettings: Settings) => {
+    // 异步初始化期间适配器可能已被停用或切换，过期上下文不得再重建或更新模块
+    if (ctx.isStale?.()) return
+
     if (newSettings.language && newSettings.language !== lastLanguage) {
       lastLanguage = newSettings.language
       setLanguage(newSettings.language)
@@ -556,43 +598,24 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
       modules.layoutManager?.refreshLocalizedTexts()
     }
 
-    // 1. Theme Manager - 只更新主题预置
+    // 1. Theme Manager - 只更新覆盖 CSS 与主题预置（不在此调用 applyModePreference 避免跨页反写回退）
     const newSiteTheme = getSiteTheme(newSettings, siteSettingsKey)
     if (newSiteTheme && modules.themeManager) {
-      modules.themeManager.setNativeThemeOverrideEnabled(
-        newSettings.theme?.syncNativePageTheme ?? true,
-      )
-      modules.themeManager.setPresets(
-        newSiteTheme.lightStyleId || "google-gradient",
-        newSiteTheme.darkStyleId || "classic-dark",
-      )
-    }
-
-    // 2. Model Locker update
-    const newModelConfig = getSiteModelLock(newSettings, siteSettingsKey)
-    if (newModelConfig && modules.modelLocker) {
-      modules.modelLocker.updateConfig(newModelConfig)
-    }
-
-    // 3. Scroll Lock update
-    if (newSettings && modules.scrollLockManager) {
-      updateCoreModule(modules.scrollLockManager, newSettings)
-    }
-
-    // 4. Markdown Fix update
-    const config = adapter.getMarkdownFixerConfig()
-    const markdownFixEnabled = getSiteMarkdownFix(newSettings, siteId)
-
-    if (config && markdownFixEnabled) {
-      if (!modules.markdownFixer) {
-        modules.markdownFixer = new MarkdownFixer(config)
+      const nextSyncNativePageTheme = newSettings.theme?.syncNativePageTheme ?? true
+      if (nextSyncNativePageTheme !== lastSyncNativePageTheme) {
+        lastSyncNativePageTheme = nextSyncNativePageTheme
+        modules.themeManager.setNativeThemeOverrideEnabled(nextSyncNativePageTheme)
       }
-      modules.markdownFixer.start()
-    } else {
-      modules.markdownFixer?.stop()
+      const nextLightStyleId = newSiteTheme.lightStyleId || "google-gradient"
+      const nextDarkStyleId = newSiteTheme.darkStyleId || "classic-dark"
+      if (nextLightStyleId !== lastLightStyleId || nextDarkStyleId !== lastDarkStyleId) {
+        lastLightStyleId = nextLightStyleId
+        lastDarkStyleId = nextDarkStyleId
+        modules.themeManager.setPresets(nextLightStyleId, nextDarkStyleId)
+      }
     }
 
-    // 5. Layout Manager update
+    // 2. Layout Manager update（minimal 站点允许主题与布局）
     const newSitePageWidth = getSitePageWidth(newSettings, siteSettingsKey)
     const newUserQueryWidth = getSiteUserQueryWidth(newSettings, siteSettingsKey)
     const newSiteZenMode = getSiteZenMode(newSettings, siteSettingsKey)
@@ -607,17 +630,47 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
     const newAutoHideInputEnabled =
       hasAutoHideInputConfig && getSiteAutoHideInput(newSettings, siteSettingsKey).enabled
 
+    const nextPageWidthKey = JSON.stringify(newSitePageWidth)
+    const nextUserQueryWidthKey = JSON.stringify(newUserQueryWidth)
+    const nextZenModeKey = JSON.stringify(newSiteZenMode)
+    const nextPanelExpanded = newSettings.panel?.panelExpanded
+    const nextPanelMode = newSettings.panel?.panelMode
+
     if (modules.layoutManager) {
-      modules.layoutManager.updateConfig(newSitePageWidth)
-      if (panelAvoidanceEnabled) {
-        modules.layoutManager.startPanelAvoidance()
-      } else {
-        modules.layoutManager.stopPanelAvoidance()
+      // 仅在对应布局切片真实变更时才更新 LayoutManager，避免修改无关设置触发整页样式重建与避让重测
+      if (nextPageWidthKey !== lastPageWidthKey) {
+        lastPageWidthKey = nextPageWidthKey
+        modules.layoutManager.updateConfig(newSitePageWidth)
       }
-      modules.layoutManager.updateUserQueryConfig(newUserQueryWidth)
-      modules.layoutManager.updateZenMode(newSiteZenMode)
-      modules.layoutManager.updateCleanMode(newCleanModeEnabled)
-      modules.layoutManager.updateAutoHideInput(newAutoHideInputEnabled)
+      if (panelAvoidanceEnabled !== lastPanelAvoidanceEnabled) {
+        lastPanelAvoidanceEnabled = panelAvoidanceEnabled
+        if (panelAvoidanceEnabled) {
+          modules.layoutManager.startPanelAvoidance()
+        } else {
+          modules.layoutManager.stopPanelAvoidance()
+        }
+      }
+      if (nextPanelExpanded !== lastPanelExpanded || nextPanelMode !== lastPanelMode) {
+        lastPanelExpanded = nextPanelExpanded
+        lastPanelMode = nextPanelMode
+        modules.layoutManager.refreshPanelAvoidance()
+      }
+      if (nextUserQueryWidthKey !== lastUserQueryWidthKey) {
+        lastUserQueryWidthKey = nextUserQueryWidthKey
+        modules.layoutManager.updateUserQueryConfig(newUserQueryWidth)
+      }
+      if (nextZenModeKey !== lastZenModeKey) {
+        lastZenModeKey = nextZenModeKey
+        modules.layoutManager.updateZenMode(newSiteZenMode)
+      }
+      if (newCleanModeEnabled !== lastCleanModeEnabled) {
+        lastCleanModeEnabled = newCleanModeEnabled
+        modules.layoutManager.updateCleanMode(newCleanModeEnabled)
+      }
+      if (newAutoHideInputEnabled !== lastAutoHideInputEnabled) {
+        lastAutoHideInputEnabled = newAutoHideInputEnabled
+        modules.layoutManager.updateAutoHideInput(newAutoHideInputEnabled)
+      }
     } else if (
       newSitePageWidth?.enabled ||
       newUserQueryWidth?.enabled ||
@@ -626,6 +679,15 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
       panelAvoidanceEnabled ||
       newAutoHideInputEnabled
     ) {
+      lastPageWidthKey = nextPageWidthKey
+      lastUserQueryWidthKey = nextUserQueryWidthKey
+      lastZenModeKey = nextZenModeKey
+      lastCleanModeEnabled = newCleanModeEnabled
+      lastPanelAvoidanceEnabled = panelAvoidanceEnabled
+      lastPanelExpanded = nextPanelExpanded
+      lastPanelMode = nextPanelMode
+      lastAutoHideInputEnabled = newAutoHideInputEnabled
+
       modules.layoutManager = new LayoutManager(adapter, newSitePageWidth)
       if (newSitePageWidth?.enabled) modules.layoutManager.apply()
       if (panelAvoidanceEnabled) modules.layoutManager.startPanelAvoidance()
@@ -635,63 +697,127 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
       if (newAutoHideInputEnabled) modules.layoutManager.updateAutoHideInput(true)
     }
 
-    // 6. Watermark Remover update
+    // minimal 模式仅运行 ThemeManager 与 LayoutManager，与 initCoreModules 门控严格对齐
     if (adapter.getEnhancementMode() === "minimal") return
 
-    if (newSettings) syncWatermarkRemover(newSettings, siteId)
+    // 3. Model Locker update
+    const newModelConfig = getSiteModelLock(newSettings, siteSettingsKey)
+    const nextModelLockKey = JSON.stringify(newModelConfig)
+    if (nextModelLockKey !== lastModelLockKey) {
+      lastModelLockKey = nextModelLockKey
+      if (newModelConfig && modules.modelLocker) {
+        modules.modelLocker.updateConfig(newModelConfig)
+      }
+    }
+
+    // 4. Scroll Lock update
+    const nextPreventAutoScroll = Boolean(newSettings?.panel?.preventAutoScroll)
+    if (nextPreventAutoScroll !== lastPreventAutoScroll) {
+      lastPreventAutoScroll = nextPreventAutoScroll
+      if (newSettings && modules.scrollLockManager) {
+        updateCoreModule(modules.scrollLockManager, newSettings)
+      }
+    }
+
+    // 5. Markdown Fix update
+    const markdownFixEnabled = getSiteMarkdownFix(newSettings, siteId)
+    if (markdownFixEnabled !== lastMarkdownFixEnabled) {
+      lastMarkdownFixEnabled = markdownFixEnabled
+      const config = adapter.getMarkdownFixerConfig()
+      if (config && markdownFixEnabled) {
+        if (!modules.markdownFixer) {
+          modules.markdownFixer = new MarkdownFixer(config)
+        }
+        modules.markdownFixer.start()
+      } else {
+        modules.markdownFixer?.stop()
+      }
+    }
+
+    // 6. Watermark Remover update
+    const nextAIStudioRemoveWatermark = Boolean(newSettings?.aistudio?.removeWatermark)
+    const nextContentWatermarkRemoval = Boolean(newSettings?.content?.watermarkRemoval)
+    if (
+      nextAIStudioRemoveWatermark !== lastAIStudioRemoveWatermark ||
+      nextContentWatermarkRemoval !== lastContentWatermarkRemoval
+    ) {
+      lastAIStudioRemoveWatermark = nextAIStudioRemoveWatermark
+      lastContentWatermarkRemoval = nextContentWatermarkRemoval
+      if (newSettings) syncWatermarkRemover(newSettings, siteId)
+    }
 
     // 7. Tab Manager update
-    if (newSettings?.tab) {
-      if (modules.tabManager) {
-        modules.tabManager.updateSettings(newSettings.tab)
-      } else {
-        modules.tabManager = new TabManager(adapter, newSettings.tab)
-        modules.tabManager.start()
+    const nextTabKey = JSON.stringify(newSettings?.tab)
+    if (nextTabKey !== lastTabKey) {
+      lastTabKey = nextTabKey
+      if (newSettings?.tab) {
+        if (modules.tabManager) {
+          modules.tabManager.updateSettings(newSettings.tab)
+        } else {
+          modules.tabManager = new TabManager(adapter, newSettings.tab)
+          modules.tabManager.start()
+        }
       }
     }
 
     // 8. Usage Counter update
-    if (newSettings?.usageMonitor) {
-      if (modules.usageCounterManager) {
-        modules.usageCounterManager.updateSettings(newSettings.usageMonitor)
-      } else {
-        modules.usageCounterManager = new UsageCounterManager(
-          adapter,
-          newSettings.usageMonitor,
-          siteId,
-        )
-        modules.usageCounterManager.start()
+    const nextUsageMonitorKey = JSON.stringify(newSettings?.usageMonitor)
+    if (nextUsageMonitorKey !== lastUsageMonitorKey) {
+      lastUsageMonitorKey = nextUsageMonitorKey
+      if (newSettings?.usageMonitor) {
+        if (modules.usageCounterManager) {
+          modules.usageCounterManager.updateSettings(newSettings.usageMonitor)
+        } else {
+          modules.usageCounterManager = new UsageCounterManager(
+            adapter,
+            newSettings.usageMonitor,
+            siteId,
+          )
+          modules.usageCounterManager.start()
+        }
       }
     }
 
     // 9. Reading History update
-    if (newSettings?.readingHistory) {
-      if (modules.readingHistoryManager) {
-        modules.readingHistoryManager.updateSettings(newSettings.readingHistory)
-      } else if (
-        newSettings.readingHistory.persistence &&
-        adapter.hasFeatureCapability("reading-history")
-      ) {
-        modules.readingHistoryManager = new ReadingHistoryManager(
-          adapter,
-          newSettings.readingHistory,
-        )
-        modules.readingHistoryManager.startRecording()
+    const nextReadingHistoryKey = JSON.stringify(newSettings?.readingHistory)
+    if (nextReadingHistoryKey !== lastReadingHistoryKey) {
+      lastReadingHistoryKey = nextReadingHistoryKey
+      if (newSettings?.readingHistory) {
+        if (modules.readingHistoryManager) {
+          modules.readingHistoryManager.updateSettings(newSettings.readingHistory)
+        } else if (
+          newSettings.readingHistory.persistence &&
+          adapter.hasFeatureCapability("reading-history")
+        ) {
+          modules.readingHistoryManager = new ReadingHistoryManager(
+            adapter,
+            newSettings.readingHistory,
+          )
+          modules.readingHistoryManager.startRecording()
+        }
       }
     }
 
     // 10. Copy Manager update
-    if (newSettings?.content) {
-      if (modules.copyManager) {
-        modules.copyManager.updateSettings(newSettings.content)
-      } else {
-        modules.copyManager = new CopyManager(newSettings.content, adapter)
-        if (newSettings.content.formulaCopy) modules.copyManager.initFormulaCopy()
-        if (newSettings.content.tableCopy) modules.copyManager.initTableCopy()
+    const nextContentKey = JSON.stringify(newSettings?.content)
+    if (nextContentKey !== lastContentKey) {
+      lastContentKey = nextContentKey
+      if (newSettings?.content) {
+        if (modules.copyManager) {
+          modules.copyManager.updateSettings(newSettings.content)
+        } else {
+          modules.copyManager = new CopyManager(newSettings.content, adapter)
+          if (newSettings.content.formulaCopy) modules.copyManager.initFormulaCopy()
+          if (newSettings.content.tableCopy) modules.copyManager.initTableCopy()
+        }
       }
+    }
 
-      // 11. User Query Markdown Renderer update
-      if (newSettings.content.userQueryMarkdown) {
+    // 11. User Query Markdown Renderer update
+    const nextUserQueryMarkdownEnabled = newSettings?.content?.userQueryMarkdown ?? true
+    if (nextUserQueryMarkdownEnabled !== lastUserQueryMarkdownEnabled) {
+      lastUserQueryMarkdownEnabled = nextUserQueryMarkdownEnabled
+      if (nextUserQueryMarkdownEnabled) {
         if (modules.userQueryMarkdownRenderer) {
           modules.userQueryMarkdownRenderer.updateSettings(true)
         } else {
@@ -703,24 +829,40 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
     }
 
     // 12. Assistant Mermaid Renderer update
-    void initAssistantMermaidRenderer({
-      adapter,
-      settings: newSettings,
-      siteId,
-    }).catch((error) => {
-      console.error("[Ophel] Assistant Mermaid renderer update failed:", error)
-    })
+    const nextAssistantMermaidEnabled = isAssistantMermaidEnabled(newSettings)
+    if (nextAssistantMermaidEnabled !== lastAssistantMermaidEnabled) {
+      lastAssistantMermaidEnabled = nextAssistantMermaidEnabled
+      initAssistantMermaidRenderer({
+        adapter,
+        settings: newSettings,
+        siteId,
+        isStale: ctx.isStale,
+      })
+    }
 
     // 13. ChatGPT 长对话渲染性能优化 update
-    if (siteId === SITE_IDS.CHATGPT && newSettings?.chatgpt) {
-      if (modules.chatgptPerfManager) {
-        modules.chatgptPerfManager.update(newSettings.chatgpt)
-      } else {
-        modules.chatgptPerfManager = new ChatGptPerfManager(adapter, newSettings.chatgpt)
-        modules.chatgptPerfManager.start()
+    const nextChatGptKey = JSON.stringify(newSettings?.chatgpt)
+    if (nextChatGptKey !== lastChatGptKey) {
+      lastChatGptKey = nextChatGptKey
+      if (siteId === SITE_IDS.CHATGPT && newSettings?.chatgpt) {
+        if (modules.chatgptPerfManager) {
+          modules.chatgptPerfManager.update(newSettings.chatgpt)
+        } else {
+          modules.chatgptPerfManager = new ChatGptPerfManager(adapter, newSettings.chatgpt)
+          modules.chatgptPerfManager.start()
+        }
       }
     }
-  })
+  }
+
+  const unsubscribe = subscribeSettings(handleSettingsUpdate)
+  // 若 initCoreModules 异步初始化窗口内设置已变化（且上下文未过期），立即补同步一次避免等到下次变更
+  const latestSettings = getSettingsState()
+  if (!ctx.isStale?.() && latestSettings !== initialSettings) {
+    handleSettingsUpdate(latestSettings)
+  }
+
+  return unsubscribe
 }
 
 /**
@@ -733,11 +875,12 @@ export function initUrlChangeObserver(ctx: ModulesContext): () => void {
   let readingHistoryRestoreRequestId = 0
 
   const handleUrlChange = async () => {
+    if (ctx.isStale?.()) return
     const currentPathname = window.location.pathname
     if (currentPathname === lastPathname) return
 
     lastPathname = currentPathname
-    console.warn("[Ophel] URL changed, reinitializing modules...")
+    console.debug("[Ophel] URL changed, reinitializing modules...")
 
     // 1. 阅读历史：停止录制 → 在可取消的稳定等待后恢复并重启
     const restoreRequestId = ++readingHistoryRestoreRequestId
@@ -820,6 +963,10 @@ export function destroyCoreModules(): void {
     clearTimeout(readingHistoryAutoStartTimer)
     readingHistoryAutoStartTimer = null
   }
+  if (hostThemeSyncTimer) {
+    clearTimeout(hostThemeSyncTimer)
+    hostThemeSyncTimer = null
+  }
 
   modules.assistantMermaidRenderer?.stop()
   modules.chatgptPerfManager?.stop()
@@ -828,11 +975,15 @@ export function destroyCoreModules(): void {
   modules.markdownFixer?.stop()
   modules.tabManager?.destroy()
   modules.watermarkRemover?.stop()
-  modules.readingHistoryManager?.stopRecording()
+  if (document.documentElement?.dataset?.ophelAistudioWatermarkBlock === "1") {
+    setAIStudioWatermarkBlockerEnabled(false)
+  }
+  modules.readingHistoryManager?.destroy()
   modules.modelLocker?.stop()
   modules.scrollLockManager?.stop()
   modules.userQueryMarkdownRenderer?.destroy()
   modules.usageCounterManager?.destroy()
+  modules.themeManager?.cleanupHostThemeSync()
 
   modules = {
     assistantMermaidRenderer: null,
@@ -859,8 +1010,12 @@ export function handleClearAllData(): void {
     clearTimeout(readingHistoryAutoStartTimer)
     readingHistoryAutoStartTimer = null
   }
+  if (hostThemeSyncTimer) {
+    clearTimeout(hostThemeSyncTimer)
+    hostThemeSyncTimer = null
+  }
   if (modules.readingHistoryManager) {
-    modules.readingHistoryManager.stopRecording()
+    modules.readingHistoryManager.destroy()
     modules.readingHistoryManager = null
   }
   if (modules.usageCounterManager) {

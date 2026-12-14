@@ -24,6 +24,7 @@ import {
 import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/exporter"
 import { loadCompleteHistoryForExport } from "~utils/history-loader"
 import { t } from "~utils/i18n"
+import { waitForConversationLoad } from "~utils/conversation-list-loader"
 import {
   EVENT_OUTLINE_DATA_UPDATED,
   type MonitorResponseCaptureRule,
@@ -38,11 +39,13 @@ import {
   shouldAttemptApiOutlineFetch,
   type BranchMergeEntry,
 } from "~utils/outline-api-source"
+import { runAfterThemeTransition } from "~utils/theme-transition"
 
 import {
   SiteAdapter,
   type ConversationDeleteTarget,
   type ConversationInfo,
+  type ConversationLoadOptions,
   type ConversationObserverConfig,
   type ExportCollectionReport,
   type ExportLifecycleContext,
@@ -236,6 +239,7 @@ export class QwenAiAdapter extends SiteAdapter {
   private apiOutlineData: QwenHistoryOutlineData | null = null
   private apiOutlineFetchPromise: Promise<void> | null = null
   private apiOutlineLastFetchAt = 0
+  private themeUpdateAbortController: AbortController | null = null
   private apiOutlineParseFailures = 0
   private apiOutlineSessionId = ""
   private apiOutlineWasGenerating = false
@@ -307,11 +311,11 @@ export class QwenAiAdapter extends SiteAdapter {
     return !this.isSharePage() && QWENAI_CHAT_PATH_PATTERN.test(window.location.pathname)
   }
 
-  getCurrentCid(): string | null {
+  getCurrentCid(): string | undefined {
     const fromCookie = this.readCookieValue("aui") || this.readCookieValue("cnaui")
     if (fromCookie) return fromCookie
     // 与接口鉴权同一取数口径：站点已把 token 迁到 qwen_access_token_state，旧 token 可能是上个账号残留
-    return this.extractUidFromToken(this.getQwenAccessToken())
+    return this.extractUidFromToken(this.getQwenAccessToken()) || undefined
   }
 
   getSessionName(): string | null {
@@ -422,30 +426,20 @@ export class QwenAiAdapter extends SiteAdapter {
 
   /**
    * 返回 false 表示没能拿到完整列表（请求失败、置顶接口失败或页数触顶）：
-   * 调用方据此不做「同步删除」，否则会拿残缺列表去清本地记录。
+   * 调用方据此保留未完成状态，不拿残缺列表生成缺失记录核对结果。
    */
-  async loadAllConversations(): Promise<boolean> {
-    return this.refreshConversationSnapshot({ force: true, fetchAllPages: true })
+  async loadAllConversations(options: ConversationLoadOptions = {}): Promise<boolean> {
+    const complete = await this.refreshConversationSnapshot({
+      force: true,
+      fetchAllPages: true,
+      ...options,
+    })
+    options.signal?.throwIfAborted()
+    options.onProgress?.(this.getConversationList())
+    return complete
   }
 
   navigateToConversation(id: string, url?: string): boolean {
-    const cid = this.getCurrentCid() || undefined
-    const nodes = document.querySelectorAll(this.config.conversation.itemSelector)
-
-    if (this.config.conversation.navigationStrategy === "click-item") {
-      for (const node of Array.from(nodes)) {
-        const info = this.extractSidebarConversationInfo(node, cid)
-        if (!info || info.id !== id) continue
-
-        const clickable =
-          (node.querySelector("a, button, [role='button']") as HTMLElement | null) ||
-          (node as HTMLElement)
-        this.simulateClick(clickable)
-        return true
-      }
-    }
-
-    // 降级：优先 history 导航免刷新（路由响应 popstate，已实测），失败再整页刷新
     const targetUrl = url || this.getConversationUrl(id)
     if (this.navigateViaHistory(targetUrl)) return true
     return super.navigateToConversation(id, targetUrl)
@@ -560,10 +554,6 @@ export class QwenAiAdapter extends SiteAdapter {
     if (button.hasAttribute("disabled")) return null
     if (this.isStopLikeButton(button)) return null
     return button
-  }
-
-  getNewChatButtonSelectors(): string[] {
-    return [...this.config.selectors.newChatButton]
   }
 
   getScrollContainer(): HTMLElement | null {
@@ -1410,7 +1400,7 @@ export class QwenAiAdapter extends SiteAdapter {
       .catch((error) => {
         // 网络、HTTP 失败和鉴权失败（token 过期到站点刷新之间接口返回 Unauthorized）都是暂态，
         // 只靠拉取间隔重试，不计入熔断；熔断只留给解析失败（接口改版或历史不完整）
-        console.warn("[QwenAiAdapter] Failed to fetch conversation outline:", error)
+        console.debug("[QwenAiAdapter] Failed to fetch conversation outline:", error)
       })
       .finally(() => {
         this.apiOutlineFetchPromise = null
@@ -1898,10 +1888,34 @@ export class QwenAiAdapter extends SiteAdapter {
   async toggleTheme(targetMode: "light" | "dark" | "system"): Promise<boolean> {
     try {
       const resolvedMode = this.resolveThemeMode(targetMode)
-      const updated = await this.updateThemePreference(targetMode)
-      if (!updated) return false
-
+      // 乐观更新：先同步更新 DOM 与本地偏好，确保 View Transition 快照与视觉立即生效
       this.syncThemeState(resolvedMode, targetMode)
+
+      // 后台异步持久化到服务端；使用 AbortController 取消前序未完成请求，防止连点乱序覆盖
+      this.themeUpdateAbortController?.abort()
+      const controller = new AbortController()
+      this.themeUpdateAbortController = controller
+      void this.updateThemePreference(targetMode, controller.signal)
+        .then((updated) => {
+          if (!updated && this.themeUpdateAbortController === controller) {
+            console.warn("[QwenAiAdapter] toggleTheme remote persist returned unsuccessful")
+          }
+        })
+        .catch((error) => {
+          if (
+            controller.signal.aborted ||
+            (error as { name?: string } | null)?.name === "AbortError"
+          ) {
+            return
+          }
+          console.warn("[QwenAiAdapter] toggleTheme remote persist failed:", error)
+        })
+        .finally(() => {
+          if (this.themeUpdateAbortController === controller) {
+            this.themeUpdateAbortController = null
+          }
+        })
+
       return true
     } catch (error) {
       console.error("[QwenAiAdapter] toggleTheme error:", error)
@@ -2115,12 +2129,13 @@ export class QwenAiAdapter extends SiteAdapter {
   /**
    * 刷新对话快照。返回 true 表示该次请求的范围已完整拿到：
    * 普通刷新 = 请求成功；fetchAllPages = 翻到了空页且置顶接口也成功。
-   * 失败或不完整返回 false，loadAllConversations 据此让调用方拒绝「同步删除」。
+   * 失败或不完整返回 false，loadAllConversations 据此让调用方拒绝生成缺失核对结果。
    */
   private async refreshConversationSnapshot(
-    options: { force?: boolean; fetchAllPages?: boolean } = {},
+    options: ConversationLoadOptions & { force?: boolean; fetchAllPages?: boolean } = {},
   ): Promise<boolean> {
     const { force = false, fetchAllPages = false } = options
+    options.signal?.throwIfAborted()
     const isFresh =
       Date.now() - this.conversationSnapshotFetchedAt < QWENAI_CONVERSATION_SNAPSHOT_TTL_MS
 
@@ -2129,21 +2144,31 @@ export class QwenAiAdapter extends SiteAdapter {
 
     // 进行中的是部分刷新而本次要全量：等它结束再补一次，不能被它吞掉
     while (this.conversationSnapshotPromise) {
+      const pending = this.conversationSnapshotPromise
       if (!fetchAllPages || this.conversationSnapshotFetchesAll) {
-        return this.conversationSnapshotPromise
+        if (!options.signal) return pending
+        while (this.conversationSnapshotPromise === pending) {
+          await waitForConversationLoad(100, options.signal)
+        }
+        return pending
       }
-      await this.conversationSnapshotPromise
+      while (this.conversationSnapshotPromise === pending) {
+        await waitForConversationLoad(100, options.signal)
+      }
+      options.signal?.throwIfAborted()
     }
 
     this.conversationSnapshotFetchesAll = fetchAllPages
     this.conversationSnapshotPromise = (async () => {
       try {
-        const { list, complete } = await this.fetchConversationSnapshot(fetchAllPages)
+        const { list, complete } = await this.fetchConversationSnapshot(fetchAllPages, options)
+        options.signal?.throwIfAborted()
         this.conversationSnapshot = list
         this.conversationSnapshotFetchedAt = Date.now()
         this.conversationSnapshotRetryAt = 0
         return !fetchAllPages || complete
       } catch (error) {
+        if (options.signal?.aborted) return false
         this.conversationSnapshotRetryAt = Date.now() + QWENAI_CONVERSATION_SNAPSHOT_RETRY_MS
         console.warn("[QwenAiAdapter] Failed to refresh conversation snapshot:", error)
         return false
@@ -2157,6 +2182,7 @@ export class QwenAiAdapter extends SiteAdapter {
 
   private async fetchConversationSnapshot(
     fetchAllPages: boolean,
+    options: ConversationLoadOptions = {},
   ): Promise<{ list: ConversationInfo[]; complete: boolean }> {
     const currentSessionId = this.getSessionId()
     const maxPages = fetchAllPages ? QWENAI_FETCH_PAGE_LIMIT : QWENAI_BOOTSTRAP_PAGE_LIMIT
@@ -2166,7 +2192,8 @@ export class QwenAiAdapter extends SiteAdapter {
     let reachedEnd = false
 
     for (let page = 1; page <= maxPages; page++) {
-      const items = await this.fetchConversationPage(page)
+      options.signal?.throwIfAborted()
+      const items = await this.fetchConversationPage(page, options.signal)
       if (items.length === 0) {
         reachedEnd = true
         break
@@ -2181,10 +2208,11 @@ export class QwenAiAdapter extends SiteAdapter {
       }
 
       if (newCount === 0) break
+      options.onProgress?.([...all])
       if (!fetchAllPages && currentSessionId && seen.has(currentSessionId)) break
     }
 
-    const pinned = await this.fetchPinnedConversations()
+    const pinned = await this.fetchPinnedConversations(options.signal)
     const complete = reachedEnd && pinned.ok
     if (pinned.items.length === 0) return { list: all, complete }
 
@@ -2198,13 +2226,17 @@ export class QwenAiAdapter extends SiteAdapter {
     return { list: merged, complete }
   }
 
-  private async fetchConversationPage(page: number): Promise<ConversationInfo[]> {
+  private async fetchConversationPage(
+    page: number,
+    signal?: AbortSignal,
+  ): Promise<ConversationInfo[]> {
     const url = new URL(QWENAI_CHAT_LIST_PATH, window.location.origin)
     url.searchParams.set("page", String(page))
     url.searchParams.set("exclude_project", "false")
     const authorization = this.getQwenAuthorizationHeader()
 
     const response = await fetch(url.toString(), {
+      signal,
       method: "GET",
       credentials: "include",
       cache: "no-store",
@@ -2225,11 +2257,14 @@ export class QwenAiAdapter extends SiteAdapter {
     )
   }
 
-  private async fetchPinnedConversations(): Promise<{ items: ConversationInfo[]; ok: boolean }> {
+  private async fetchPinnedConversations(
+    signal?: AbortSignal,
+  ): Promise<{ items: ConversationInfo[]; ok: boolean }> {
     try {
       const url = new URL("/api/v2/chats/pinned", window.location.origin)
       const authorization = this.getQwenAuthorizationHeader()
       const response = await fetch(url.toString(), {
+        signal,
         method: "GET",
         credentials: "include",
         cache: "no-store",
@@ -2250,7 +2285,8 @@ export class QwenAiAdapter extends SiteAdapter {
       )
       return { items: items.map((item) => ({ ...item, isPinned: true })), ok: true }
     } catch (error) {
-      // 置顶只是主列表的补充，失败不拖垮主列表刷新；但快照因此不完整，不能用于同步删除
+      if (signal?.aborted) throw error
+      // 置顶只是主列表的补充，失败不拖垮主列表刷新；但快照因此不完整，不能生成缺失核对结果
       console.warn("[QwenAiAdapter] Failed to fetch pinned conversations:", error)
       return { items: [], ok: false }
     }
@@ -3376,12 +3412,16 @@ export class QwenAiAdapter extends SiteAdapter {
     }
   }
 
-  private async updateThemePreference(targetMode: "light" | "dark" | "system"): Promise<boolean> {
+  private async updateThemePreference(
+    targetMode: "light" | "dark" | "system",
+    signal?: AbortSignal,
+  ): Promise<boolean> {
     const authorization = this.getQwenAuthorizationHeader()
 
     const response = await fetch("/api/v2/users/user/settings/update", {
       method: "POST",
       credentials: "include",
+      signal,
       headers: {
         ...(authorization ? { Authorization: authorization } : {}),
         Accept: "application/json, text/plain, */*",
@@ -3425,13 +3465,15 @@ export class QwenAiAdapter extends SiteAdapter {
       meta.setAttribute("content", resolvedMode)
     }
 
-    window.dispatchEvent(
-      new StorageEvent("storage", {
-        key: QWENAI_THEME_STORAGE_KEY,
-        newValue: preference,
-        storageArea: localStorage,
-      }),
-    )
+    runAfterThemeTransition(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: QWENAI_THEME_STORAGE_KEY,
+          newValue: preference,
+          storageArea: localStorage,
+        }),
+      )
+    }, `storage:${QWENAI_THEME_STORAGE_KEY}`)
   }
 
   private resolveThemeMode(targetMode: "light" | "dark" | "system"): "light" | "dark" {

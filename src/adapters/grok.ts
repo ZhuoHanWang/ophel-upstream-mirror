@@ -14,6 +14,7 @@
  */
 import { SITE_IDS } from "~constants"
 import { grokNativeThemeCss } from "~styles/native-theme-adapters/grok"
+import { isInsideOphelUi } from "~utils/dom-toolkit"
 import {
   formatExportFileAttachments,
   formatExportImageAttachments,
@@ -24,7 +25,9 @@ import {
 } from "~utils/export-assets"
 import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/exporter"
 import { t } from "~utils/i18n"
+import { waitForConversationLoad } from "~utils/conversation-list-loader"
 import { EVENT_OUTLINE_DATA_UPDATED } from "~utils/messaging"
+import { subscribeNetworkResponses } from "~utils/network-response-capture"
 import { hashOutlineText } from "~utils/outline-heading-cache"
 import {
   API_OUTLINE_PARSE_FAILURE_LIMIT,
@@ -47,6 +50,7 @@ import {
   type AnchorData,
   type ConversationDeleteTarget,
   type ConversationInfo,
+  type ConversationLoadOptions,
   type ConversationObserverConfig,
   type ExportConfig,
   type ExportLifecycleContext,
@@ -57,6 +61,7 @@ import {
   type SiteDeleteConversationResult,
 } from "./base"
 import { GROK_CONFIG, GROK_CONFIG_VERSION, type GrokSiteConfig } from "./grok-config"
+import { GROK_CONVERSATIONS_PATH, parseGrokConversationPage } from "./grok-conversation-list"
 import type { BuiltinSiteConfig } from "./declarative"
 import { parseGrokHistoryExport, type GrokHistoryExportData } from "./grok-history-export"
 import {
@@ -76,9 +81,8 @@ const OUTLINE_HEADING_SELECTOR = "h1, h2, h3, h4, h5, h6"
 /** 虚拟行内消息元素的 id 前缀（id="response-<uuid>"） */
 const RESPONSE_ID_PREFIX = "response-"
 
-const PIN_ICON_PATH_SIGNATURES = [
-  "M13 21L12 23L11 21V16H4.5V13.7129L4.65234 13.4697L6.95801 9.78027L6.41797 5.99512C6.11675 3.8866 7.75289 2 9.88281 2H14.1172C16.2471 2 17.8832 3.8866 17.582 5.99512L17.041 9.78027L19.5 13.7129V16H13V21Z",
-].map((path) => path.replace(/\s+/g, ""))
+// 账号隔离标识：登录态 cookie，不同账号互不相同
+const CID_COOKIE_NAME = "x-userid"
 
 // 提示词按行转为 ProseMirror/Tiptap 段落 HTML，必须先转义再拼接，
 // 否则提示词中的 < > & 会被解析为 DOM，多行文本也会丢失分段
@@ -200,8 +204,11 @@ export class GrokAdapter extends SiteAdapter {
     return !this.isSharePage() && /^\/c\/[^/?#]+(?:\/|$)/i.test(window.location.pathname)
   }
 
-  // 缓存弹窗中的对话数据（用于同步时弹窗已关闭的情况）
-  private cachedDialogConversations: Map<string, ConversationInfo> | null = null
+  private apiConversations = new Map<string, ConversationInfo>()
+  private apiConversationsCid: string | undefined
+  private conversationListController: AbortController | null = null
+  private conversationListListeners = new Set<() => void>()
+  private stopConversationListCapture: (() => void) | null = null
 
   private exportUserAttachmentsByResponseId: Map<string, GrokUserAttachment[]> | null = null
 
@@ -220,240 +227,184 @@ export class GrokAdapter extends SiteAdapter {
   /** 导出链路缓存的接口全量数据（prepareConversationExport 拉取，导出结束清空） */
   private exportApiData: GrokHistoryExportData | null = null
 
-  async loadAllConversations(): Promise<void> {
-    // 侧边栏折叠（icon 模式）时对话列表不渲染，先主动展开再加载，
-    // 否则同步会扫不到任何对话
-    await this.ensureSidebarExpanded()
+  async loadAllConversations(options: ConversationLoadOptions = {}): Promise<boolean> {
+    return this.fetchConversationList(true, options)
+  }
 
-    const sidebar = document.querySelector(this.config.sitePrivateSelectors.sidebarScrollContainer)
-    if (!sidebar) return
-
-    // 使用 CSS 类特征定位"查看全部"按钮，避免依赖文本
-    // 特征：button, w-full, justify-start, text-xs, text-secondary
-    // 这些 Tailwind 类名描述了按钮的视觉样式（全宽、左对齐、小字体、次要颜色），相对稳定
-    const viewAllBtn = sidebar.querySelector(this.config.sitePrivateSelectors.viewAllButton)
-
-    if (viewAllBtn) {
-      // 显示同步提示
-      const { showToast } = await import("~utils/toast")
-      const { t } = await import("~utils/i18n")
-      showToast(t("grokSyncingConversations"))
-      ;(viewAllBtn as HTMLElement).click()
-
-      // 轮询等待对话框出现（最多 3 秒）
-      let cmdkList: Element | null = null
-      for (let i = 0; i < 30; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 100))
-        cmdkList = document.querySelector(this.config.sitePrivateSelectors.cmdkList)
-        if (cmdkList) break
+  private async fetchConversationList(
+    allPages: boolean,
+    options: ConversationLoadOptions = {},
+  ): Promise<boolean> {
+    while (this.conversationListController) {
+      await waitForConversationLoad(100, options.signal)
+    }
+    options.signal?.throwIfAborted()
+    this.ensureApiConversationsAccountScope()
+    const syncContext = this.getConversationSyncContext()
+    const cid = this.getCurrentCid()
+    const controller = new AbortController()
+    this.conversationListController = controller
+    const onAbort = () => controller.abort(options.signal?.reason)
+    options.signal?.addEventListener("abort", onAbort, { once: true })
+    const timeout = setTimeout(() => {
+      controller.abort(new Error("Grok conversation list request timed out"))
+    }, 90000)
+    const assertCurrentContext = () => {
+      controller.signal.throwIfAborted()
+      if (this.getConversationSyncContext() !== syncContext) {
+        throw new Error("Grok conversation sync context changed")
       }
+    }
+    // 全量同步成功翻到底才整体替换快照，避免中途失败丢失已有数据；
+    // 单页预取则在现有快照上合并
+    const seen = allPages ? new Map<string, ConversationInfo>() : new Map(this.apiConversations)
+    const pageTokens = new Set<string>()
+    let pageToken: string | null = null
 
-      // 多次滚动，确保虚拟列表加载全部内容
-      if (cmdkList) {
-        let prevHeight = 0
-        let stableCount = 0
-        const maxAttempts = 15
-
-        for (let i = 0; i < maxAttempts; i++) {
-          cmdkList.scrollTop = cmdkList.scrollHeight
-          await new Promise((resolve) => setTimeout(resolve, 400))
-
-          const currentHeight = cmdkList.scrollHeight
-          if (currentHeight === prevHeight) {
-            stableCount++
-            // 连续3次高度不变，认为已加载完毕
-            if (stableCount >= 3) break
-          } else {
-            stableCount = 0
-            prevHeight = currentHeight
-          }
+    try {
+      if (!cid) throw new Error("Grok conversation account is unavailable")
+      while (true) {
+        assertCurrentContext()
+        const url = new URL(GROK_CONVERSATIONS_PATH, window.location.origin)
+        url.searchParams.set("pageSize", "100")
+        if (pageToken) url.searchParams.set("pageToken", pageToken)
+        const response = await fetch(url.href, {
+          method: "GET",
+          credentials: "include",
+          cache: "no-store",
+          headers: { accept: "application/json" },
+          signal: controller.signal,
+        })
+        if (!response.ok) {
+          throw new Error(`Grok conversation list responded ${response.status}`)
         }
+        const page = parseGrokConversationPage(await response.json())
+        assertCurrentContext()
+        page.items.forEach((item) => seen.set(item.id, item))
+        const done = !page.nextPageToken
+        if (done || !allPages) {
+          this.apiConversations = seen
+          options.onProgress?.(this.getConversationList())
+          return done
+        }
+        options.onProgress?.(Array.from(seen.values(), (item) => ({ ...item, cid })))
+        if (pageTokens.has(page.nextPageToken)) {
+          throw new Error("Grok conversation pagination did not advance")
+        }
+        pageTokens.add(page.nextPageToken)
+        pageToken = page.nextPageToken
       }
-
-      // 在关闭弹窗之前，缓存弹窗中的所有对话
-      // 这样 getConversationList 在弹窗关闭后仍然可以返回这些数据
-      this.cacheDialogConversations()
-
-      // 自动关闭弹窗：模拟按下 ESC 键（避免 target 不是元素导致快捷键处理报错）
-      this.dispatchEscapeKey()
-
-      // 5 秒后清除缓存，确保后续调用使用实时数据
-      setTimeout(() => {
-        this.cachedDialogConversations = null
-      }, 5000)
-
-      return
+    } finally {
+      clearTimeout(timeout)
+      options.signal?.removeEventListener("abort", onAbort)
+      this.conversationListController = null
     }
   }
 
-  /**
-   * 侧边栏折叠时点击 trigger 展开，并有界等待对话列表挂载。
-   * 折叠（icon 模式）下 content 容器仍在 DOM 但不渲染对话条目，
-   * 不展开直接扫描会误判为"侧边栏无对话"。
-   * 折叠态以 shadcn 侧栏的状态容器为准（trigger 的 data-state 不可靠，
-   * 展开页也可能命中 closed 状态的同名按钮），且只点容器内的 trigger。
-   */
-  private async ensureSidebarExpanded(): Promise<void> {
-    const collapsedRoot = document.querySelector('[data-collapsible][data-state="collapsed"]')
-    if (!collapsedRoot) return
-    const trigger = collapsedRoot.querySelector<HTMLElement>(
-      this.config.sitePrivateSelectors.sidebarTrigger,
-    )
-    if (!trigger) return
+  onConversationListChange(callback: () => void): () => void {
+    this.conversationListListeners.add(callback)
+    this.ensureApiConversationsAccountScope()
+    if (!this.stopConversationListCapture) this.bindConversationListCapture()
 
-    trigger.click()
-
-    // 展开后站点异步渲染对话列表，有界等待其出现（含"查看全部"入口）
-    const containerSelector = this.config.sitePrivateSelectors.sidebarScrollContainer
-    const itemSelector = this.config.conversation.itemSelector
-    const viewAllSelector = this.config.sitePrivateSelectors.viewAllButton
-    for (let i = 0; i < 30; i++) {
-      await this.sleep(100)
-      const sidebar = document.querySelector(containerSelector)
-      if (sidebar?.querySelector(itemSelector) || sidebar?.querySelector(viewAllSelector)) return
-    }
-  }
-
-  /** 缓存弹窗中的对话数据 */
-  private cacheDialogConversations(): void {
-    const cache = new Map<string, ConversationInfo>()
-    const conversation = this.config.conversation
-
-    // 扫描所有 cmdk 对话框中的对话链接
-    const allLinks = document.querySelectorAll(conversation.itemSelector)
-    allLinks.forEach((link) => {
-      if (this.isCmdkActionItem(link)) return
-
-      const href = link.getAttribute(conversation.idFrom.attr ?? "href")
-      if (!href) return
-
-      const id = this.extractConversationIdFromHref(href)
-      if (!id) return
-      if (cache.has(id)) return
-
-      let title = "New Chat"
-      let isActive = false
-      const isPinned = false
-
-      // 识别 cmdk 对话框项
-      const cmdkItem = link.closest(this.config.sitePrivateSelectors.cmdkItem)
-      if (cmdkItem) {
-        const titleSpan = cmdkItem.querySelector(this.config.sitePrivateSelectors.cmdkTitle)
-        title = titleSpan?.textContent?.trim() || title
-        isActive =
-          cmdkItem.querySelector(this.config.sitePrivateSelectors.cmdkActiveIndicator) !== null
-      } else {
-        title = link.textContent?.trim() || title
-      }
-
-      cache.set(id, {
-        id,
-        title,
-        url: href,
-        isPinned,
-        isActive,
-      })
+    queueMicrotask(() => {
+      if (this.conversationListListeners.has(callback)) this.refreshConversationList()
     })
 
-    this.cachedDialogConversations = cache
+    return () => {
+      this.conversationListListeners.delete(callback)
+      if (this.conversationListListeners.size > 0) return
+      this.stopConversationListCapture?.()
+      this.stopConversationListCapture = null
+      this.conversationListController?.abort()
+    }
+  }
+
+  private bindConversationListCapture(): void {
+    this.stopConversationListCapture?.()
+    this.stopConversationListCapture = null
+    const cid = this.apiConversationsCid
+    if (!cid || this.conversationListListeners.size === 0) return
+    this.stopConversationListCapture = subscribeNetworkResponses(
+      {
+        // Monitor 在请求发起时保存规则 ID；换账号后，旧响应无法命中新订阅。
+        id: `grok:conversation-list:${cid}`,
+        method: "GET",
+        pathPattern: `^${GROK_CONVERSATIONS_PATH}$`,
+      },
+      (response) => {
+        if (this.conversationListController) return
+        if (this.getCurrentCid() !== cid) {
+          this.ensureApiConversationsAccountScope()
+          this.refreshConversationList()
+          return
+        }
+        try {
+          const page = parseGrokConversationPage(JSON.parse(response.body))
+          page.items.forEach((item) => this.apiConversations.set(item.id, item))
+        } catch (error) {
+          console.warn("[GrokAdapter] Invalid captured conversation list:", error)
+          return
+        }
+        this.conversationListListeners.forEach((listener) => listener())
+      },
+    )
+  }
+
+  private refreshConversationList(): void {
+    if (this.conversationListController || this.getCurrentCid() === undefined) return
+    void this.fetchConversationList(false)
+      .then(() => {
+        this.conversationListListeners.forEach((listener) => listener())
+      })
+      .catch((error) => {
+        if (this.conversationListListeners.size > 0) {
+          console.warn("[GrokAdapter] Failed to refresh conversation list:", error)
+        }
+      })
   }
 
   // ==================== 对话管理 ====================
 
-  getConversationList(): ConversationInfo[] {
-    const conversationMap = new Map<string, ConversationInfo>()
-    const conversation = this.config.conversation
-    const privateSelectors = this.config.sitePrivateSelectors
-
-    // 1. 优先扫描侧边栏（获取置顶状态）
-    const sidebar = document.querySelector(privateSelectors.sidebarScrollContainer)
-    if (sidebar) {
-      const groups = sidebar.querySelectorAll(privateSelectors.sidebarGroup)
-      groups.forEach((group) => {
-        // 侧边栏中的链接
-        const links = group.querySelectorAll(conversation.itemSelector)
-        if (links.length === 0) return
-
-        links.forEach((link) => {
-          const href = link.getAttribute(conversation.idFrom.attr ?? "href")
-          if (!href) return
-
-          const id = this.extractConversationIdFromHref(href)
-          if (!id) return
-          // 侧边栏标题提取：a > span
-          const titleSpan = conversation.titleSelector
-            ? link.querySelector(conversation.titleSelector)
-            : null
-          const title = titleSpan?.textContent?.trim() || link.textContent?.trim() || "New Chat"
-          const isActive = conversation.activeMatch ? link.matches(conversation.activeMatch) : false
-          const isPinned = this.isPinnedSidebarConversation(link)
-
-          conversationMap.set(id, {
-            id,
-            title,
-            url: href,
-            isPinned,
-            isActive,
-          })
-        })
-      })
-    }
-
-    // 2. 扫描所有对话链接（补充对话框中的对话）
-    // 这能捕获"查看全部"对话框中的对话，无论选择器细节如何
-    const allLinks = document.querySelectorAll(conversation.itemSelector)
-    allLinks.forEach((link) => {
-      if (this.isCmdkActionItem(link)) return
-
-      const href = link.getAttribute(conversation.idFrom.attr ?? "href")
-      if (!href) return
-
-      const id = this.extractConversationIdFromHref(href)
-      if (!id) return
-      if (conversationMap.has(id)) return // 已从侧边栏获取，跳过
-
-      // 处理对话框（或其他位置）的对话
-      let title = "New Chat"
-      let isActive = false
-      const isPinned = false // 侧边栏以外默认不置顶
-
-      // 尝试识别 cmdk 对话框项
-      // 结构: div[cmdk-item] > a (empty) + div > ... > span.truncate
-      const cmdkItem = link.closest(privateSelectors.cmdkItem)
-      if (cmdkItem) {
-        // 对话框标题提取：cmdk-item 内部查找
-        const titleSpan = cmdkItem.querySelector(privateSelectors.cmdkTitle)
-        title = titleSpan?.textContent?.trim() || title
-        // 对话框激活状态：检查 current 标签
-        isActive = cmdkItem.querySelector(privateSelectors.cmdkActiveIndicator) !== null
-      } else {
-        // 其他情况的回退提取
-        title = link.textContent?.trim() || title
-      }
-
-      conversationMap.set(id, {
-        id,
-        title,
-        url: href,
-        isPinned,
-        isActive,
-      })
-    })
-
-    // 3. 合并缓存的弹窗对话数据（用于弹窗已关闭但缓存未过期的情况）
-    if (this.cachedDialogConversations) {
-      this.cachedDialogConversations.forEach((conv, id) => {
-        if (!conversationMap.has(id)) {
-          conversationMap.set(id, conv)
-        }
-      })
-    }
-
-    return Array.from(conversationMap.values())
+  /**
+   * 获取当前账户标识（用于对话隔离）
+   * Grok 通过登录 cookie x-userid 区分账号
+   */
+  getCurrentCid(): string | undefined {
+    return this.readCookieValue(CID_COOKIE_NAME) || undefined
   }
 
-  getSidebarScrollContainer(): Element | null {
-    return document.querySelector(this.config.sitePrivateSelectors.sidebarScrollContainer)
+  /**
+   * 缓存条目来自旧账号的接口响应，账号切换（SPA 内不重载页面）后继续
+   * 合并/上报会被盖上新账号的 cid 造成误归属，因此账号变化时作废缓存。
+   */
+  private ensureApiConversationsAccountScope(): void {
+    const cid = this.getCurrentCid()
+    if (cid === this.apiConversationsCid) return
+    this.apiConversationsCid = cid
+    this.apiConversations.clear()
+    this.bindConversationListCapture()
+  }
+
+  private readCookieValue(name: string): string | null {
+    const pattern = new RegExp(`(?:^|; )${name}=([^;]+)`)
+    const matched = document.cookie.match(pattern)
+    if (!matched?.[1]) return null
+    try {
+      return decodeURIComponent(matched[1]).trim() || null
+    } catch {
+      return matched[1].trim() || null
+    }
+  }
+
+  getConversationList(): ConversationInfo[] {
+    this.ensureApiConversationsAccountScope()
+    const sessionId = this.getSessionId()
+    const cid = this.getCurrentCid() || undefined
+    return Array.from(this.apiConversations.values(), (item) => ({
+      ...item,
+      cid,
+      isActive: item.id === sessionId,
+    }))
   }
 
   getZenModeConfig() {
@@ -467,56 +418,7 @@ export class GrokAdapter extends SiteAdapter {
   }
 
   getConversationObserverConfig(): ConversationObserverConfig | null {
-    const conversation = this.config.conversation
-    const privateSelectors = this.config.sitePrivateSelectors
-    const sidebarSelector = privateSelectors.sidebarScrollContainer
-    const itemSelector = `:is(${conversation.itemSelector})`
-
-    return {
-      // 同时匹配侧边栏和 cmdk 对话框中的对话链接
-      // - 侧边栏：[data-sidebar="content"] 内的对话链接（相对 /c/ 或绝对 https://grok.com/c/）
-      // - 对话框：[cmdk-item][data-value^="conversation:"] a[href^="/c/"]
-      selector: `${sidebarSelector} ${itemSelector}, ${privateSelectors.cmdkConversationItem} ${itemSelector}`,
-      shadow: false,
-      extractInfo: (el: Element) => {
-        const href = el.getAttribute(conversation.idFrom.attr ?? "href")
-        if (!href) return null
-        const id = this.extractConversationIdFromHref(href)
-        if (!id) return null
-
-        // 判断来源：侧边栏还是对话框
-        const isFromSidebar = !!el.closest(sidebarSelector)
-        const isFromCmdk = !!el.closest(privateSelectors.cmdkItem)
-
-        let title = ""
-        let isPinned = false
-
-        if (isFromSidebar) {
-          const titleSpan = conversation.titleSelector
-            ? el.querySelector(conversation.titleSelector)
-            : null
-          title = titleSpan?.textContent?.trim() || el.textContent?.trim() || ""
-          // 通过左侧置顶图标判断（未置顶项没有 icon）
-          isPinned = this.isPinnedSidebarConversation(el)
-        } else if (isFromCmdk) {
-          const cmdkItem = el.closest(privateSelectors.cmdkItem)
-          const titleSpan = cmdkItem?.querySelector(privateSelectors.cmdkTitle)
-          title = titleSpan?.textContent?.trim() || ""
-          isPinned = false // 对话框中无法判断置顶
-        }
-
-        return { id, title, url: href, isPinned }
-      },
-      getTitleElement: (el: Element) => {
-        // 优先从对话框 cmdk-item 中找
-        const cmdkItem = el.closest(privateSelectors.cmdkItem)
-        if (cmdkItem) {
-          return cmdkItem.querySelector(privateSelectors.cmdkTitle) || el
-        }
-        // 否则从侧边栏找
-        return (conversation.titleSelector && el.querySelector(conversation.titleSelector)) || el
-      },
-    }
+    return null
   }
 
   navigateToConversation(id: string, url?: string): boolean {
@@ -722,7 +624,7 @@ export class GrokAdapter extends SiteAdapter {
   }
 
   private syncConversationListAfterDelete(id: string): void {
-    this.cachedDialogConversations?.delete(id)
+    this.apiConversations.delete(id)
     const anchors = this.findConversationAnchors(id)
     for (const anchor of anchors) {
       const item = this.getConversationItemContainer(anchor)
@@ -1151,61 +1053,6 @@ export class GrokAdapter extends SiteAdapter {
     return match ? match[1] : null
   }
 
-  private isPinnedSidebarConversation(element: Element): boolean {
-    if (!element.closest(this.config.sitePrivateSelectors.sidebarScrollContainer)) return false
-
-    const anchor = element.closest(this.config.conversation.itemSelector) ?? element
-    if (!this.hasPinnedIcon(anchor)) return false
-
-    const item = anchor.closest(this.config.sitePrivateSelectors.sidebarMenuItem)
-    const menu = anchor.closest(this.config.sitePrivateSelectors.sidebarMenu)
-    if (!item || !menu) return true
-
-    return this.isPinnedSectionItem(item)
-  }
-
-  private hasPinnedIcon(anchor: Element): boolean {
-    const icon = anchor.querySelector(this.config.sitePrivateSelectors.sidebarIcon)
-    if (!icon) return false
-    if (!this.isDomElementVisible(icon)) return false
-
-    const paths = Array.from(icon.querySelectorAll("path"))
-    if (paths.length === 0) return false
-
-    return paths.some((path) => {
-      const data = (path.getAttribute("d") || "").replace(/\s+/g, "")
-      if (!data) return false
-      return PIN_ICON_PATH_SIGNATURES.some((signature) => data === signature)
-    })
-  }
-
-  private isPinnedSectionItem(item: Element): boolean {
-    let sibling = item.previousElementSibling
-    while (sibling) {
-      if (!sibling.matches(this.config.sitePrivateSelectors.sidebarMenuItem)) {
-        return false
-      }
-      sibling = sibling.previousElementSibling
-    }
-    return true
-  }
-
-  private isCmdkActionItem(element: Element): boolean {
-    const cmdkItem = element.closest(this.config.sitePrivateSelectors.cmdkItem)
-    if (!cmdkItem) return false
-
-    const itemValue = (cmdkItem.getAttribute("data-value") || "").toLowerCase()
-    if (itemValue.startsWith("action:")) return true
-
-    const group = cmdkItem.closest(this.config.sitePrivateSelectors.cmdkGroup)
-    if (!group) return false
-
-    const groupValue = (group.getAttribute("data-value") || "").replace(/\s+/g, "").toLowerCase()
-    if (groupValue === "actionsshowall" || groupValue.startsWith("actions")) return true
-
-    return false
-  }
-
   private isDomElementVisible(element: Element | null): boolean {
     if (!element) return false
     if (!element.isConnected) return false
@@ -1281,10 +1128,6 @@ export class GrokAdapter extends SiteAdapter {
       .replace(/\s*[|]\s*Grok$/i, "")
       .trim()
     return cleaned || null
-  }
-
-  getNewChatButtonSelectors(): string[] {
-    return [...this.config.selectors.newChatButton]
   }
 
   getLatestReplyText(): string | null {
@@ -1407,8 +1250,8 @@ export class GrokAdapter extends SiteAdapter {
   }
 
   isValidTextarea(element: HTMLElement): boolean {
-    if (element.offsetParent === null) return false
-    if (element.closest(".gh-main-panel")) return false
+    if (!this.isTextareaVisible(element)) return false
+    if (isInsideOphelUi(element)) return false
     // 必须是 contenteditable 的元素
     return element.getAttribute("contenteditable") === "true"
   }
@@ -1520,6 +1363,23 @@ export class GrokAdapter extends SiteAdapter {
 
   getUserQuerySelector(): string {
     return this.config.selectors.userQuery
+  }
+
+  getInlineBookmarkStyles(): string | null {
+    const userQuery = this.config.selectors.userQuery.trim()
+    const userMessageActions = this.config.sitePrivateSelectors.userMessageActions.trim()
+    if (!userQuery || !userMessageActions) {
+      return null
+    }
+
+    // 新版 Grok 把用户消息的编辑/复制操作栏绝对定位在气泡左侧垂直居中（right: 100%; top: 50%），
+    // 与页内收藏星标（left: -24px; width: 20px）在同一水平线上重叠；
+    // 仅在气泡已注入页内收藏标记时将操作栏左移让位，使星标紧贴气泡且两者互不遮挡。
+    return `
+      :is(${userQuery})[data-gh-inline-bookmark] :is(${userMessageActions}) {
+        margin-right: 28px !important;
+      }
+    `
   }
 
   private cloneUserQuerySource(element: Element): HTMLElement | null {
@@ -2737,7 +2597,7 @@ export class GrokAdapter extends SiteAdapter {
       .catch((error) => {
         // 网络/HTTP 失败同样计入熔断
         this.apiOutlineFailures += 1
-        console.warn("[GrokAdapter] Failed to fetch conversation outline:", error)
+        console.debug("[GrokAdapter] Failed to fetch conversation outline:", error)
       })
       .finally(() => {
         this.apiOutlineFetchPromise = null
@@ -3345,7 +3205,7 @@ export class GrokAdapter extends SiteAdapter {
     while (!this.isVirtualScrollConversation()) {
       if (signal?.aborted) return false
       if (Date.now() >= deadline) {
-        console.warn("[Ophel] Reading history restore skipped: Grok message list not ready")
+        console.debug("[Ophel] Reading history restore skipped: Grok message list not ready")
         return false
       }
       await this.sleep(100)
@@ -3359,7 +3219,7 @@ export class GrokAdapter extends SiteAdapter {
     const quiet = await waitForVirtualScrollQuiet(() => this.getScrollContainer(), signal)
     if (signal?.aborted) return false
     if (!quiet) {
-      console.warn("[Ophel] Reading history restore skipped: Grok page kept scrolling")
+      console.debug("[Ophel] Reading history restore skipped: Grok page kept scrolling")
       return false
     }
 
@@ -3368,14 +3228,14 @@ export class GrokAdapter extends SiteAdapter {
     if (!data || signal?.aborted) return false
     const position = data.positionByResponseId.get(responseId)
     if (position === undefined) {
-      console.warn("[Ophel] Reading history restore skipped: Grok message not found", responseId)
+      console.debug("[Ophel] Reading history restore skipped: Grok message not found", responseId)
       return false
     }
 
     const row = await this.probeMountVirtualRow(responseId, position, container, data, null, signal)
     if (signal?.aborted) return false
     if (!row) {
-      console.warn("[Ophel] Reading history restore skipped: Grok message not found", responseId)
+      console.debug("[Ophel] Reading history restore skipped: Grok message not found", responseId)
       return false
     }
 
@@ -3383,7 +3243,7 @@ export class GrokAdapter extends SiteAdapter {
     if (anchor.textSignature) {
       const current = (row.textContent || "").trim().substring(0, 50)
       if (current !== anchor.textSignature) {
-        console.warn(
+        console.debug(
           "[Ophel] Reading history restore skipped: Grok message content changed",
           responseId,
         )
@@ -3439,7 +3299,7 @@ export class GrokAdapter extends SiteAdapter {
       const visualOffset =
         finalRow.getBoundingClientRect().top - finalContainer.getBoundingClientRect().top
       if (Math.abs(visualOffset + offset) <= 240) {
-        console.warn(
+        console.debug(
           "[Ophel] Reading history restore accepted with loose alignment",
           samples.slice(-12),
         )

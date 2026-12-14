@@ -1,9 +1,14 @@
-import { normalizeAssistantMermaidSource, type SiteAdapter } from "~adapters/base"
+import {
+  ASSISTANT_MERMAID_CODE_BLOCK_SELECTOR,
+  normalizeAssistantMermaidSource,
+  type SiteAdapter,
+} from "~adapters/base"
 import { DOMToolkit } from "~utils/dom-toolkit"
 import { collectChangedElements } from "~utils/dom-mutations"
 import { t } from "~utils/i18n"
 import { showToast } from "~utils/toast"
-import { setSafeScriptSrc } from "~utils/trusted-types"
+import { ensureMermaidRuntime, requestMermaidRender } from "~utils/mermaid-runtime"
+import { THEME_TRANSITION_END_EVENT, isThemeTransitionActive } from "~utils/theme-transition"
 
 const STYLE_ID = "gh-assistant-mermaid-style"
 const RESPONSE_UPDATE_DELAY = 200
@@ -18,14 +23,6 @@ const PREVIEW_TOKEN_ATTR = "data-ophel-assistant-mermaid-render-token"
 const FULLSCREEN_ACTIVE_ATTR = "data-ophel-assistant-mermaid-fullscreen"
 const FULLSCREEN_RESTORE_ZOOM_ATTR = "data-ophel-assistant-mermaid-restore-zoom"
 const FULLSCREEN_MAX_ZOOM_ATTR = "data-ophel-assistant-mermaid-fullscreen-max-zoom"
-const RUNTIME_ROOT_ATTR = "data-ophel-assistant-mermaid-runner"
-const RUNTIME_VENDOR_PATH = "assets/assistant-mermaid-vendor.js"
-const RUNTIME_RUNNER_PATH = "assets/assistant-mermaid-runner.js"
-const RUNTIME_VENDOR_KEY = "assistantMermaidVendor"
-const RUNTIME_RUNNER_KEY = "assistantMermaidRunner"
-const RUNTIME_REQUEST_EVENT = "OPHEL_ASSISTANT_MERMAID_RENDER_REQUEST"
-const RUNTIME_RESPONSE_EVENT = "OPHEL_ASSISTANT_MERMAID_RENDER_RESPONSE"
-const RUNTIME_TIMEOUT_MS = 15000
 const DEFAULT_PREVIEW_ZOOM = 1
 const MIN_PREVIEW_ZOOM = 0.5
 const MAX_PREVIEW_ZOOM = 3
@@ -208,12 +205,6 @@ html[dark-theme] .gh-assistant-mermaid-btn.is-active {
 type MermaidTheme = "default" | "dark"
 type MermaidView = "preview" | "code"
 
-type PendingRenderRequest = {
-  reject: (reason?: unknown) => void
-  resolve: () => void
-  timeoutId: number
-}
-
 function shouldRetryMermaidRender(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
 
@@ -225,31 +216,6 @@ function shouldRetryMermaidRender(error: unknown): boolean {
     "render timed out",
     "preview container not found",
   ].some((keyword) => message.toLowerCase().includes(keyword))
-}
-
-function isUserscriptPlatform(): boolean {
-  return typeof __PLATFORM__ !== "undefined" && __PLATFORM__ === "userscript"
-}
-
-function getRuntimeAssetUrl(
-  kind: typeof RUNTIME_VENDOR_KEY | typeof RUNTIME_RUNNER_KEY,
-): string | null {
-  if (isUserscriptPlatform()) {
-    const assetUrl = window.__OPHEL_USERSCRIPT_ASSET_URLS__?.[kind]
-    return typeof assetUrl === "string" && assetUrl.length > 0 ? assetUrl : null
-  }
-
-  if (typeof chrome === "undefined" || !chrome.runtime?.getURL) {
-    return null
-  }
-
-  return chrome.runtime.getURL(
-    kind === RUNTIME_VENDOR_KEY ? RUNTIME_VENDOR_PATH : RUNTIME_RUNNER_PATH,
-  )
-}
-
-function isAssistantMermaidRuntimeReady(): boolean {
-  return document.documentElement.getAttribute(RUNTIME_ROOT_ATTR) === "1"
 }
 
 function createToolbarIcon(documentRef: Document, viewBox: string): SVGSVGElement {
@@ -331,15 +297,18 @@ export class AssistantMermaidRenderer {
   private retryTimers = new Map<HTMLElement, number>()
   private retryAttempts = new WeakMap<HTMLElement, { key: string; count: number }>()
   private clickHandler: ((e: MouseEvent) => void) | null = null
-  private messageHandler: ((event: MessageEvent) => void) | null = null
   private fullscreenChangeHandler: (() => void) | null = null
-  private runtimePromise: Promise<void> | null = null
+  private themeTransitionEndHandler: (() => void) | null = null
+  private pendingThemeRefresh = false
+  private deferredForThemeTransition = false
+  private themeTransitionIdleHandle: { type: "idle" | "timeout"; id: number } | null = null
+  private runtimeController = new AbortController()
   private processedBlocks = new WeakMap<HTMLElement, string>()
+  private processedSources = new WeakMap<HTMLElement, string>()
   private renderingBlocks = new WeakMap<HTMLElement, { key: string; requestId: string }>()
   private blockPanels = new WeakMap<HTMLElement, HTMLElement>()
   private panelBlocks = new WeakMap<HTMLElement, HTMLElement>()
   private injectedRoots = new WeakSet<Document | ShadowRoot>()
-  private pendingRequests = new Map<string, PendingRenderRequest>()
   private previewIdCounter = 0
 
   constructor(adapter: SiteAdapter, enabled: boolean) {
@@ -369,6 +338,13 @@ export class AssistantMermaidRenderer {
       window.clearTimeout(this.responseUpdateTimer)
       this.responseUpdateTimer = null
     }
+    this.cancelThemeTransitionIdleSchedule()
+    this.pendingThemeRefresh = false
+    this.deferredForThemeTransition = false
+    if (this.themeTransitionEndHandler) {
+      window.removeEventListener(THEME_TRANSITION_END_EVENT, this.themeTransitionEndHandler)
+      this.themeTransitionEndHandler = null
+    }
     this.pendingResponses.clear()
     for (const timer of this.generationDeferralTimers.values()) window.clearTimeout(timer)
     this.generationDeferralTimers.clear()
@@ -391,11 +367,6 @@ export class AssistantMermaidRenderer {
       this.clickHandler = null
     }
 
-    if (this.messageHandler) {
-      window.removeEventListener("message", this.messageHandler)
-      this.messageHandler = null
-    }
-
     if (this.fullscreenChangeHandler) {
       document.removeEventListener("fullscreenchange", this.fullscreenChangeHandler)
       document.removeEventListener(
@@ -405,13 +376,10 @@ export class AssistantMermaidRenderer {
       this.fullscreenChangeHandler = null
     }
 
-    for (const pending of this.pendingRequests.values()) {
-      window.clearTimeout(pending.timeoutId)
-      pending.reject(new Error("Assistant Mermaid renderer stopped"))
-    }
-    this.pendingRequests.clear()
+    this.runtimeController.abort(new Error("Assistant Mermaid renderer stopped"))
 
     this.processedBlocks = new WeakMap()
+    this.processedSources = new WeakMap()
     this.renderingBlocks = new WeakMap()
     this.blockPanels = new WeakMap()
     this.panelBlocks = new WeakMap()
@@ -499,7 +467,7 @@ export class AssistantMermaidRenderer {
 
     this.injectStyles(document)
     this.initClickHandler()
-    this.initMessageHandler()
+    this.runtimeController = new AbortController()
     this.initFullscreenChangeHandler()
 
     const queueAllResponses = () => {
@@ -511,32 +479,85 @@ export class AssistantMermaidRenderer {
       )
     }
     let currentTheme = this.getMermaidTheme()
-    const observer = new MutationObserver((mutations) => {
-      if (
-        mutations.some(
-          ({ target }) => target === document.documentElement || target === document.body,
-        )
-      ) {
-        const nextTheme = this.getMermaidTheme()
-        if (nextTheme !== currentTheme) {
-          currentTheme = nextTheme
-          queueAllResponses()
-        }
+    const checkThemeChange = () => {
+      if (isThemeTransitionActive()) {
+        // 主题过渡窗口内暂不扫描 DOM，也不提前改 currentTheme：
+        // 若用户快速连点切回原主题，过渡结束后复核一致即可跳过整页重绘
+        this.pendingThemeRefresh = true
+        return
       }
-      this.queueResponses(collectChangedElements(mutations, selector, PANEL_SELECTOR))
+      const nextTheme = this.getMermaidTheme()
+      if (nextTheme !== currentTheme) {
+        currentTheme = nextTheme
+        queueAllResponses()
+      }
+    }
+
+    const handleThemeTransitionEnd = () => {
+      if (!this.enabled) return
+      if (!this.pendingThemeRefresh && !this.deferredForThemeTransition) return
+
+      this.scheduleAfterThemeTransition(() => {
+        if (isThemeTransitionActive()) {
+          return
+        }
+        const shouldCheckTheme = this.pendingThemeRefresh
+        const shouldResumePending = this.deferredForThemeTransition
+        this.pendingThemeRefresh = false
+        this.deferredForThemeTransition = false
+        if (shouldCheckTheme) {
+          checkThemeChange()
+        }
+        if (shouldResumePending && this.pendingResponses.size > 0) {
+          this.scheduleResponseUpdate(0)
+        }
+      })
+    }
+    if (this.themeTransitionEndHandler) {
+      window.removeEventListener(THEME_TRANSITION_END_EVENT, this.themeTransitionEndHandler)
+    }
+    this.themeTransitionEndHandler = handleThemeTransitionEnd
+    window.addEventListener(THEME_TRANSITION_END_EVENT, handleThemeTransitionEnd)
+
+    // 主题监听与内容监听拆分：仅观察 html/body 顶层属性避免与内容树混杂
+    const themeObserver = new MutationObserver(() => {
+      checkThemeChange()
     })
-    observer.observe(document.body, {
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "dark-theme", "data-theme"],
+    })
+    themeObserver.observe(document.body, {
+      attributes: true,
+      attributeFilter: ["class", "dark-theme", "data-theme"],
+    })
+
+    const contentObserver = new MutationObserver((mutations) => {
+      // 保留 characterData 以兼容单文本节点原地追加代码块源码的站点，
+      // 但前置过滤掉普通正文中的字符流式吐字，仅放行代码块容器内的 characterData。
+      const relevantMutations = mutations.filter((mutation) => {
+        if (mutation.type !== "characterData") return true
+        const parent = mutation.target.parentElement
+        return Boolean(parent?.closest(ASSISTANT_MERMAID_CODE_BLOCK_SELECTOR))
+      })
+      if (relevantMutations.length === 0) return
+
+      const changedResponses = collectChangedElements(relevantMutations, selector, PANEL_SELECTOR)
+      if (changedResponses.size > 0) {
+        this.queueResponses(changedResponses)
+      }
+    })
+    contentObserver.observe(document.body, {
       childList: true,
       subtree: true,
       characterData: true,
       attributes: true,
       attributeFilter: ["class", "data-language", "data-test-language"],
     })
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "dark-theme"],
-    })
-    this.stopWatch = () => observer.disconnect()
+    this.stopWatch = () => {
+      themeObserver.disconnect()
+      contentObserver.disconnect()
+    }
 
     queueAllResponses()
     // Shadow Root 的延迟挂载不可被 body observer 捕获，仅这类站点保留发现轮询。
@@ -610,37 +631,6 @@ export class AssistantMermaidRenderer {
     document.addEventListener("click", this.clickHandler, true)
   }
 
-  private initMessageHandler() {
-    if (this.messageHandler) return
-
-    this.messageHandler = (event: MessageEvent) => {
-      const payload = event.data
-
-      // 在 userscript 沙箱中，event.source 可能是页面 window 的代理对象，
-      // 不能依赖与当前 window 的严格相等判断。
-      if (event.source !== window && payload?.type !== RUNTIME_RESPONSE_EVENT) return
-      if (payload?.type !== RUNTIME_RESPONSE_EVENT) return
-
-      const requestId = typeof payload.requestId === "string" ? payload.requestId : ""
-      if (!requestId) return
-
-      const pending = this.pendingRequests.get(requestId)
-      if (!pending) return
-
-      window.clearTimeout(pending.timeoutId)
-      this.pendingRequests.delete(requestId)
-
-      if (payload.success) {
-        pending.resolve()
-        return
-      }
-
-      pending.reject(new Error(payload.error || "Mermaid render failed"))
-    }
-
-    window.addEventListener("message", this.messageHandler)
-  }
-
   private initFullscreenChangeHandler() {
     if (this.fullscreenChangeHandler) return
 
@@ -682,8 +672,41 @@ export class AssistantMermaidRenderer {
     }, RESCAN_INTERVAL)
   }
 
+  private cancelThemeTransitionIdleSchedule() {
+    if (!this.themeTransitionIdleHandle) return
+    const handle = this.themeTransitionIdleHandle
+    this.themeTransitionIdleHandle = null
+    if (handle.type === "idle" && typeof window.cancelIdleCallback === "function") {
+      window.cancelIdleCallback(handle.id)
+    } else if (handle.type === "timeout") {
+      window.clearTimeout(handle.id)
+    }
+  }
+
+  private scheduleAfterThemeTransition(task: () => void) {
+    this.cancelThemeTransitionIdleSchedule()
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(
+        () => {
+          this.themeTransitionIdleHandle = null
+          if (!this.enabled) return
+          task()
+        },
+        { timeout: 600 },
+      )
+      this.themeTransitionIdleHandle = { type: "idle", id }
+      return
+    }
+    const id = window.setTimeout(() => {
+      this.themeTransitionIdleHandle = null
+      if (!this.enabled) return
+      task()
+    }, 16)
+    this.themeTransitionIdleHandle = { type: "timeout", id }
+  }
+
   private rescan() {
-    if (document.hidden || !document.hasFocus()) return
+    if (document.hidden || !document.hasFocus() || isThemeTransitionActive()) return
 
     const selector = this.getAssistantSelector()
     if (!selector) return
@@ -698,6 +721,10 @@ export class AssistantMermaidRenderer {
   private queueResponses(elements: Iterable<Element>) {
     if (!this.enabled) return
     for (const element of elements) this.pendingResponses.add(element)
+    if (isThemeTransitionActive()) {
+      this.deferredForThemeTransition = true
+      return
+    }
     this.scheduleResponseUpdate(RESPONSE_UPDATE_DELAY)
   }
 
@@ -706,11 +733,27 @@ export class AssistantMermaidRenderer {
     this.responseUpdateTimer = window.setTimeout(() => {
       this.responseUpdateTimer = null
       if (!this.enabled) return
+      if (isThemeTransitionActive()) {
+        this.deferredForThemeTransition = true
+        return
+      }
+
+      // 非 Shadow DOM 站点 isGenerating() 为 O(1) 选择器查询，可每批前置检测一次跳过流式重扫；
+      // Shadow DOM 站点（如 Gemini Enterprise）isGenerating() 需递归全页 Shadow DOM，
+      // 必须懒测（仅当真实命中未渲染的 Mermaid 块时才检测并在同批复用），确保无图对话 0 次调用。
+      const usesShadowDOM = this.adapter.usesShadowDOM()
+      let batchGenerating: boolean | undefined = usesShadowDOM ? undefined : this.isSiteGenerating()
+      const getBatchGenerating = () => {
+        if (batchGenerating === undefined) {
+          batchGenerating = this.isSiteGenerating()
+        }
+        return batchGenerating
+      }
 
       let processed = 0
       for (const element of this.pendingResponses) {
         this.pendingResponses.delete(element)
-        if (element.isConnected) this.processResponseElement(element)
+        if (element.isConnected) this.processResponseElement(element, getBatchGenerating)
         if (++processed >= RESPONSES_PER_BATCH) break
       }
       // 长历史分批处理并让出主线程；持续输出不会反复重置定时器、饿死待处理内容。
@@ -718,7 +761,18 @@ export class AssistantMermaidRenderer {
     }, delay)
   }
 
-  private processResponseElement(element: Element) {
+  private deferResponseUntilGenerationSettled(response: Element) {
+    if (this.generationDeferralTimers.has(response)) return
+    const timer = window.setTimeout(() => {
+      this.generationDeferralTimers.delete(response)
+      if (this.enabled && response.isConnected) {
+        this.queueResponses([response])
+      }
+    }, RESCAN_INTERVAL)
+    this.generationDeferralTimers.set(response, timer)
+  }
+
+  private processResponseElement(element: Element, getIsGenerating?: () => boolean) {
     if (!this.enabled || this.adapter.getAssistantMermaidSupportMode() !== "fallback") {
       return
     }
@@ -730,7 +784,7 @@ export class AssistantMermaidRenderer {
 
     const blocks = this.adapter.getAssistantMermaidBlocks(element as ParentNode)
     blocks.forEach(({ element: block, source }) => {
-      void this.processMermaidBlock(block, source, element)
+      void this.processMermaidBlock(block, source, element, getIsGenerating)
     })
   }
 
@@ -743,7 +797,12 @@ export class AssistantMermaidRenderer {
     }
   }
 
-  private async processMermaidBlock(block: HTMLElement, source: string, response: Element) {
+  private async processMermaidBlock(
+    block: HTMLElement,
+    source: string,
+    response: Element,
+    getIsGenerating?: () => boolean,
+  ) {
     if (!this.enabled || !block.isConnected) return
 
     const blockRoot = block.getRootNode()
@@ -768,19 +827,16 @@ export class AssistantMermaidRenderer {
     if (rendering?.key === processedKey) return
     if (!rendering && this.processedBlocks.get(block) === processedKey) return
 
+    const cachedPanel = this.blockPanels.get(block)
+    const isThemeOnlyUpdateForRenderedBlock =
+      this.processedSources.get(block) === renderSource && Boolean(cachedPanel?.isConnected)
+
     // 流式输出期间源码持续增长：现在渲染必然很快过期，且不完整源码大多
     // parse 失败，每个批次都重渲染是流式期间的主要开销。延迟到生成结束后
     // 再渲染（定时器触发时重新入队，若仍在生成会继续顺延）。
-    if (this.isSiteGenerating()) {
-      if (!this.generationDeferralTimers.has(response)) {
-        const timer = window.setTimeout(() => {
-          this.generationDeferralTimers.delete(response)
-          if (this.enabled && response.isConnected) {
-            this.queueResponses([response])
-          }
-        }, RESCAN_INTERVAL)
-        this.generationDeferralTimers.set(response, timer)
-      }
+    // 但若历史块已成功渲染过且源码未变（仅主题切换），应立即重绘而非延后。
+    if (!isThemeOnlyUpdateForRenderedBlock && (getIsGenerating?.() ?? this.isSiteGenerating())) {
+      this.deferResponseUntilGenerationSettled(response)
       return
     }
 
@@ -795,7 +851,7 @@ export class AssistantMermaidRenderer {
     this.renderingBlocks.set(block, { key: processedKey, requestId })
 
     try {
-      await this.ensureRuntime()
+      await ensureMermaidRuntime()
       if (
         !this.enabled ||
         !block.isConnected ||
@@ -805,13 +861,26 @@ export class AssistantMermaidRenderer {
       )
         return
 
-      await this.requestRender(requestId, previewId, renderSource, theme)
+      await requestMermaidRender(
+        {
+          requestId,
+          previewId,
+          source: renderSource,
+          theme,
+          allowShadowLookup: this.adapter.usesShadowDOM() || blockRoot instanceof ShadowRoot,
+        },
+        this.runtimeController.signal,
+      )
       if (!this.enabled || !block.isConnected) return
       if (!panel.isConnected || !preview.isConnected) {
         return
       }
       if (preview.getAttribute(PREVIEW_TOKEN_ATTR) !== requestId) {
         return
+      }
+      // 若 runner 未命中容器返回静默成功而实际未注入 SVG，抛可重试错误走原有 2 次自动重试，绝不隐藏原代码块造成白屏
+      if (!preview.querySelector("svg")) {
+        throw new Error("Mermaid preview container not found")
       }
 
       panel.hidden = false
@@ -821,6 +890,7 @@ export class AssistantMermaidRenderer {
       this.setZoomEnabled(panel, true)
       this.applyPreviewZoom(panel, DEFAULT_PREVIEW_ZOOM)
       this.processedBlocks.set(block, processedKey)
+      this.processedSources.set(block, renderSource)
       this.retryAttempts.delete(block)
       this.setView(block, panel, currentView)
     } catch (error) {
@@ -839,6 +909,7 @@ export class AssistantMermaidRenderer {
       if (shouldRetryMermaidRender(error) && attempts.count < MAX_RENDER_RETRIES) {
         attempts.count++
         this.processedBlocks.delete(block)
+        this.processedSources.delete(block)
         this.cleanupPanel(block)
         // 重试只重新读取受影响的回复，不用历史轮询，也不复用可能已过期的源码。
         this.retryTimers.set(
@@ -852,6 +923,7 @@ export class AssistantMermaidRenderer {
         )
       } else {
         this.processedBlocks.set(block, processedKey)
+        this.processedSources.delete(block)
         this.applyRenderFallback(block, panel, renderSource)
       }
     } finally {
@@ -1510,6 +1582,11 @@ export class AssistantMermaidRenderer {
     if (panel?.isConnected) {
       panel.remove()
     }
+    this.blockPanels.delete(block)
+    if (panel) {
+      this.panelBlocks.delete(panel)
+    }
+    this.processedSources.delete(block)
 
     block.style.display = block.getAttribute(ORIGINAL_DISPLAY_ATTR) || ""
     block.removeAttribute(BLOCK_MANAGED_ATTR)
@@ -1545,110 +1622,5 @@ export class AssistantMermaidRenderer {
 
   private createRequestId(): string {
     return `gh-assistant-mermaid-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-  }
-
-  private async ensureRuntime(): Promise<void> {
-    if (isAssistantMermaidRuntimeReady()) {
-      return
-    }
-
-    if (!this.runtimePromise) {
-      this.runtimePromise = (async () => {
-        const vendorUrl = getRuntimeAssetUrl(RUNTIME_VENDOR_KEY)
-        const runnerUrl = getRuntimeAssetUrl(RUNTIME_RUNNER_KEY)
-
-        if (!vendorUrl || !runnerUrl) {
-          throw new Error("Assistant Mermaid runtime asset URL is unavailable")
-        }
-
-        await this.injectScript(vendorUrl, "ophel-assistant-mermaid-vendor")
-        await this.injectScript(runnerUrl, "ophel-assistant-mermaid-runner")
-
-        if (!isAssistantMermaidRuntimeReady()) {
-          throw new Error("Assistant Mermaid runner did not initialize")
-        }
-      })().catch((error) => {
-        this.runtimePromise = null
-        throw error
-      })
-    }
-
-    return this.runtimePromise
-  }
-
-  private injectScript(src: string, marker: string): Promise<void> {
-    const selector = `script[data-ophel-runtime="${marker}"]`
-    const existing = document.querySelector(selector) as HTMLScriptElement | null
-    if (existing?.dataset.loaded === "true") {
-      return Promise.resolve()
-    }
-
-    return new Promise<void>((resolve, reject) => {
-      const script = existing || document.createElement("script")
-      const cleanup = () => {
-        script.removeEventListener("load", handleLoad)
-        script.removeEventListener("error", handleError)
-      }
-      const handleLoad = () => {
-        cleanup()
-        script.dataset.loaded = "true"
-        resolve()
-      }
-      const handleError = () => {
-        cleanup()
-        reject(new Error(`Failed to load script: ${src}`))
-      }
-
-      script.addEventListener("load", handleLoad, { once: true })
-      script.addEventListener("error", handleError, { once: true })
-
-      try {
-        script.dataset.ophelRuntime = marker
-        script.dataset.loaded = "false"
-        script.async = false
-        const currentSrc = script.getAttribute("src") || script.src
-        if (currentSrc !== src && !setSafeScriptSrc(script, src)) {
-          throw new Error(`Failed to set trusted script src: ${src}`)
-        }
-
-        if (!existing) {
-          ;(document.head || document.documentElement).appendChild(script)
-        }
-      } catch (error) {
-        cleanup()
-        reject(error instanceof Error ? error : new Error(`Failed to load script: ${src}`))
-      }
-    })
-  }
-
-  private requestRender(
-    requestId: string,
-    previewId: string,
-    source: string,
-    theme: MermaidTheme,
-  ): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const timeoutId = window.setTimeout(() => {
-        this.pendingRequests.delete(requestId)
-        reject(new Error("Assistant Mermaid render timed out"))
-      }, RUNTIME_TIMEOUT_MS)
-
-      this.pendingRequests.set(requestId, {
-        resolve,
-        reject,
-        timeoutId,
-      })
-
-      window.postMessage(
-        {
-          type: RUNTIME_REQUEST_EVENT,
-          requestId,
-          previewId,
-          source,
-          theme,
-        },
-        "*",
-      )
-    })
   }
 }

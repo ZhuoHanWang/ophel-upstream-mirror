@@ -5,12 +5,17 @@ import type { SiteAdapter } from "~adapters/base"
 import { SYNC_TARGET_HINT_STORAGE_KEY } from "~constants/storage-keys"
 import { BACKUP_EXCLUDED_STORAGE_KEYS, BACKUP_USER_DATA_STORAGE_KEYS } from "~core/backup-codec"
 import { startPageUrlChangeBroadcaster } from "~core/page-url-change-broadcaster"
+import {
+  installQianwenThemeBridge,
+  type QianwenThemeBridgeWindow,
+} from "~core/qianwen-theme-bridge"
 import { applyOphelPlatformFontClass } from "~utils/font"
 import { GUIDANCE_IDS, guidanceStorageKey } from "~utils/guidance"
 import { matchesHiddenPath } from "~utils/hidden-paths"
 import { EVENT_PAGE_URL_CHANGE } from "~utils/messaging"
 
 import { USERSCRIPT_RESOURCE_DEFINITIONS } from "./resource-manifest"
+import { ensureUserscriptHostStyles } from "./text-resources"
 import { injectGeminiCanvasCodeBridge } from "./gemini-canvas-inject"
 import { getInitialUserscriptLanguage, primeUserscriptLocales, subscribeI18nChanges } from "./i18n"
 import { injectScrollLock } from "./scroll-lock-inject"
@@ -211,6 +216,7 @@ primeUserscriptLocales(getInitialUserscriptLanguage())
 declare function GM_getValue<T>(key: string, defaultValue?: T): T
 declare function GM_setValue(key: string, value: unknown): void
 declare function GM_deleteValue(key: string): void
+declare const unsafeWindow: Window | undefined
 
 if (typeof chrome === "undefined" || !chrome.storage) {
   // 创建 chrome.storage.local polyfill
@@ -372,10 +378,10 @@ if (!shouldRun) {
   )
 } else if (window.top !== window.self) {
   // 防止在 iframe 中执行（@noframes 之外的兜底防御）
-  console.warn("[Ophel] Running in iframe, skipping initialization")
+  console.debug("[Ophel] Running in iframe, skipping initialization")
 } else if (window.ophelUserscriptInitialized) {
   // 防止重复初始化
-  console.warn("[Ophel] Already initialized, skipping")
+  console.debug("[Ophel] Already initialized, skipping")
 } else {
   window.ophelUserscriptInitialized = true
 
@@ -389,6 +395,11 @@ if (!shouldRun) {
   injectGeminiCanvasCodeBridge()
   injectYuanbaoMonacoWrap()
   injectChatGptCmBatchMount()
+  if (location.hostname === "www.qianwen.com" || location.hostname === "qianwen.com") {
+    const pageWin =
+      typeof unsafeWindow !== "undefined" && unsafeWindow !== window ? unsafeWindow : window
+    installQianwenThemeBridge(pageWin as QianwenThemeBridgeWindow)
+  }
 
   // 启动：document-start 时 DOM 未就绪，需等待
   // injectScrollLock() 已在上方同步执行，后续初始化延迟到 DOM 就绪
@@ -406,7 +417,7 @@ async function init() {
     .then(({ checkUserscriptRemoteConfigOnStartup }) => checkUserscriptRemoteConfigOnStartup())
     .then((result) => {
       if (result?.status === "failed") {
-        console.warn("[Ophel] Remote config check failed:", result.error)
+        console.debug("[Ophel] Remote config check failed:", result.error)
       }
     })
     .catch((error) => {
@@ -434,6 +445,7 @@ async function init() {
   publishAdaptersVendorBridge()
   await initAdapterRegistry()
   initGeminiTitleGuard()
+  ensureUserscriptHostStyles()
 
   let mountObserver: MutationObserver | null = null
   let mountInterval: number | null = null
@@ -475,6 +487,10 @@ async function init() {
         if (!parent) return
         if (shadowHost.parentElement !== parent) {
           parent.appendChild(shadowHost)
+          // 宿主被站点 Hydration 移除后重挂时，通知 ThemeManager 与 LayoutManager 补同步
+          if (shadowHost.shadowRoot) {
+            window.dispatchEvent(new CustomEvent("ophel:shadowHostMounted"))
+          }
         }
       }
 
@@ -514,6 +530,9 @@ async function init() {
       const container = document.createElement("div")
       container.id = "ophel-app-container"
       shadowRoot.appendChild(container)
+      if (shadowHost.isConnected) {
+        window.dispatchEvent(new CustomEvent("ophel:shadowHostMounted"))
+      }
 
       const UserscriptAppRoot = () => {
         const [currentAdapter, setCurrentAdapter] = React.useState<SiteAdapter | null>(() =>
@@ -611,8 +630,13 @@ async function init() {
   }
 
   await mountUserscriptApp()
-  window.addEventListener("unload", cleanupMountWatchers)
-  window.addEventListener("unload", cleanupUserscriptObjectUrls)
+  // 用 pagehide 替代 unload：部分站点通过 Permissions-Policy 禁用 unload；
+  // persisted 表示页面进入 bfcache，JS 上下文仍存活，不清理
+  window.addEventListener("pagehide", (event) => {
+    if (event.persisted) return
+    cleanupMountWatchers()
+    cleanupUserscriptObjectUrls()
+  })
 
   // 等待 Zustand hydration 完成后初始化核心模块
   const { useSettingsStore, getSettingsState, claimLegacySiteSettings, subscribeSettings } =
@@ -808,7 +832,8 @@ async function init() {
   window.addEventListener(EVENT_PAGE_URL_CHANGE, () => {
     void initializeUserscriptModules()
   })
-  window.addEventListener("unload", () => {
+  window.addEventListener("pagehide", (event) => {
+    if (event.persisted) return
     stopBroadcaster()
     activeModulesCleanup?.()
   })

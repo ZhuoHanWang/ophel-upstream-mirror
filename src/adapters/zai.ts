@@ -15,6 +15,7 @@ import {
 } from "~utils/export-assets"
 import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/exporter"
 import { t } from "~utils/i18n"
+import { runAfterThemeTransition } from "~utils/theme-transition"
 
 import {
   SiteAdapter,
@@ -752,10 +753,6 @@ export class ZaiAdapter extends SiteAdapter {
     return text
   }
 
-  getNewChatButtonSelectors(): string[] {
-    return [...this.config.selectors.newChatButton]
-  }
-
   getNewTabUrl(): string {
     return `${window.location.origin}/`
   }
@@ -774,19 +771,19 @@ export class ZaiAdapter extends SiteAdapter {
     return SHARE_PATH_PATTERN.test(window.location.pathname)
   }
 
-  getCurrentCid(): string | null {
+  getCurrentCid(): string | undefined {
     try {
       const raw = localStorage.getItem(CID_STORAGE_KEY)
-      if (!raw) return null
+      if (!raw) return undefined
       const trimmed = raw.trim()
-      if (!trimmed) return null
+      if (!trimmed) return undefined
       if (trimmed.startsWith('"')) {
         const parsed = JSON.parse(trimmed)
-        return typeof parsed === "string" ? parsed : null
+        return typeof parsed === "string" && parsed.trim() ? parsed : undefined
       }
       return trimmed
     } catch {
-      return null
+      return undefined
     }
   }
 
@@ -865,18 +862,6 @@ export class ZaiAdapter extends SiteAdapter {
   }
 
   navigateToConversation(id: string, url?: string): boolean {
-    const nodes = document.querySelectorAll(this.config.sitePrivateSelectors.sidebarItem)
-    for (const node of Array.from(nodes)) {
-      if (this.extractConversationId(node) !== id) continue
-      const button = node.querySelector(
-        this.config.sitePrivateSelectors.sidebarItemTrigger,
-      ) as HTMLElement | null
-      if (button) {
-        button.click()
-        return true
-      }
-    }
-    // 降级：优先 history 导航免刷新（路由响应 popstate，已实测），失败再整页刷新
     const targetUrl = url || `${window.location.origin}/c/${id}`
     if (this.navigateViaHistory(targetUrl)) return true
     return super.navigateToConversation(id, targetUrl)
@@ -928,13 +913,15 @@ export class ZaiAdapter extends SiteAdapter {
         meta.setAttribute("content", THEME_COLORS[resolvedMode])
       }
 
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: THEME_STORAGE_KEY,
-          newValue: targetMode,
-          storageArea: localStorage,
-        }),
-      )
+      runAfterThemeTransition(() => {
+        window.dispatchEvent(
+          new StorageEvent("storage", {
+            key: THEME_STORAGE_KEY,
+            newValue: targetMode,
+            storageArea: localStorage,
+          }),
+        )
+      }, `storage:${THEME_STORAGE_KEY}`)
 
       return true
     } catch (error) {

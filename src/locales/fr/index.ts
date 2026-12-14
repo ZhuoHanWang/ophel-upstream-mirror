@@ -127,6 +127,15 @@ export const fr = {
   sitePacksPermissionDenied:
     "L’accès aux sites n’a pas été accordé à « {name} » ; le pack reste donc désactivé.",
   sitePacksPermissionReviewTitle: "Réautoriser les packs restaurés",
+  sitePacksPermissionAllUrlsHint:
+    "Évite les demandes par site lors de l’installation de packs et empêche le navigateur de désactiver Ophel lorsqu’une mise à jour ajoute de nouveaux sites.",
+  sitePacksPermissionAllowAll: "Autoriser l’accès à tous les sites",
+  sitePacksPermissionAllUrlsCancelled:
+    "L’accès à tous les sites n’a pas été accordé. Vous pouvez toujours cliquer sur Accepter ci-dessus pour ce site uniquement.",
+  sitePacksAllUrlsBannerDesc:
+    "Installez des packs de site et des domaines personnalisés sans demande par site, et évitez la désactivation automatique lors des mises à jour ajoutant des sites.",
+  sitePacksEnableAdvancedAccess: "Activer maintenant",
+  sitePacksAuthorizeAllAction: "Activer l’accès avancé (Tous)",
   sitePacksInvalidFile: "Ce fichier JSON n'est pas un SitePack valide.",
   sitePacksValidationErrorsTitle: "Détails de validation",
   sitePacksStoredIssuesTitle: "Problèmes des packs enregistrés",
@@ -178,7 +187,7 @@ export const fr = {
 
   pageContentPageDesc: "Ajuster la mise en page et l'affichage du contenu",
   backupPageDesc: "Gérer la sauvegarde, la synchronisation cloud et les permissions",
-  aboutPageDesc: "L'IA à votre portée.",
+  aboutPageDesc: "Chaque question trace un chemin",
   tsPlasmoDesc: "Framework d'extensions de navigateur",
   tsReactDesc: "Bibliothèque d'interface utilisateur",
   tsTypescriptDesc: "JavaScript avec typage",
@@ -216,9 +225,10 @@ export const fr = {
     "Vous pouvez modifier ou révoquer l’accès dans Sites web → Ophel Atlas. Revenez ensuite dans Ophel et cliquez sur « Actualiser l’état ».",
   safariWebsiteAccessScopeHint:
     "Seul l’accès à tous les sites est vérifié ici. Les sites autorisés individuellement restent accessibles même sans autorisation globale.",
+  permissionStronglyRecommended: "Fortement recommandé",
   permissionWebdavAccess: "Accès aux Fonctions Avancées",
   permissionWebdavAccessDesc:
-    "Autoriser Ophel à accéder aux ressources de différents sites pour la synchronisation WebDAV, la suppression des filigranes des images IA, l'export des images et pièces jointes des conversations et l'exécution des Site Packs sans demande par site.",
+    "Autoriser Ophel à accéder aux ressources de différents sites pour la synchronisation WebDAV, la suppression des filigranes, l'export d'images et pièces jointes, les Site Packs sans demande par site et éviter la désactivation automatique lors des mises à jour ajoutant des sites.",
 
   // Required permissions
   permissionStorage: "Stockage",
@@ -639,7 +649,7 @@ export const fr = {
   inserted: "Prompt inséré",
   scrolling: "Défilement en cours, attendez...",
   noTextarea: "Zone de texte non trouvée",
-  confirmDelete: "Supprimer ce prompt ?",
+  confirmDelete: "Confirmer la suppression ?",
   // Settings panel
   settingsTitle: "Réglages",
   panelSettingsTitle: "Réglages du Panneau",
@@ -1022,6 +1032,18 @@ export const fr = {
   conversationsSync: "Synchro",
   conversationsSyncTooltip: "Importer les chats de ce site",
   conversationsSyncing: "Synchronisation...",
+  conversationsInitialSyncTitle: "Première synchronisation de l’historique",
+  conversationsSyncProgress: "{count} conversations lues",
+  conversationsSyncSaving: "Enregistrement des conversations…",
+  conversationsSyncStop: "Arrêter",
+  conversationsSyncStopping: "Arrêt en cours…",
+  conversationsInitialSyncComplete:
+    "Première synchronisation terminée : {count} conversations lues",
+  conversationsSyncPartial:
+    "{count} conversations enregistrées. Synchronisation incomplète ; relancez-la.",
+  conversationsSyncCancelled: "Synchronisation arrêtée. {count} conversations conservées.",
+  conversationsSyncFailed:
+    "Échec de la synchronisation. {count} conversations conservées ; réessayez.",
   conversationsSynced: "Prêt",
   conversationsAddFolder: "Dossier",
   conversationsOpenInNewTab: "Ouvrir dans un nouvel onglet",
@@ -1038,10 +1060,10 @@ export const fr = {
   conversationsIcon: "Icône",
   conversationsFolderName: "Nom",
   conversationsFolderNamePlaceholder: "Saisir le nom...",
-  conversationsSyncEmpty: "Aucun chat trouvé",
+
   conversationsSyncNoChange: "« {folder} » est à jour",
   conversationsSyncUpdated: "{updated} chats mis à jour",
-  conversationsSyncRemoved: "{removed} enregistrements locaux supprimés",
+
   conversationsSyncNoSidebarItems:
     "Aucune conversation détectée dans la barre latérale. Ouvrez-la puis réessayez.",
   conversationsSyncResult: "{added} chats synchronisés dans « {folder} »",
@@ -1061,8 +1083,7 @@ export const fr = {
   conversationsMoveTo: "Déplacer la conversation",
   conversationsSetTag: "Définir l'étiquette",
   conversationsMoved: "Déplacé vers : ",
-  conversationsSyncDeleteTitle: "Synchro de Suppression",
-  conversationsSyncDeleteMsg: "{count} suppressions détectées là-haut. Supprimer ici aussi ?",
+
   deleteConvRemoteError: "Supprimé du panneau, mais la suppression dans le cloud a échoué",
   conversationsDeleted: "Retiré",
   // Conversation Settings
@@ -1071,6 +1092,33 @@ export const fr = {
   conversationsSyncUnpinDesc: "À la synchronisation, désépingler ici ce qui l'a été sur le site",
   folderRainbowLabel: "Dossiers Arc-en-ciel",
   folderRainbowDesc: "Couleurs aléatoires pour les dossiers",
+  conversationsMissingNotice:
+    "{count} conversations introuvables lors de la dernière synchronisation. Les données locales sont conservées.",
+  conversationsMissingCompact:
+    "{count} conversations introuvables lors de la dernière synchronisation",
+  conversationsMissingReview: "Examiner",
+  conversationsMissingTitle: "Examiner les conversations introuvables",
+  conversationsMissingDescription:
+    "Introuvable ne signifie pas supprimé : ces conversations peuvent être dans un projet, archivées ou non chargées.",
+  conversationsMissingSearch: "Rechercher titres, dossiers ou étiquettes",
+  conversationsMissingSelectResults: "Tous les résultats",
+  conversationsMissingSelection: "{selected} sélectionnés / {total} au total",
+  conversationsMissingInvertSelection: "Inverser la sélection",
+  conversationsMissingResolved: "Ces données ont été retrouvées ou retirées. Rien à nettoyer.",
+  conversationsMissingOpen: "Ouvrir la conversation originale dans un nouvel onglet",
+  conversationsMissingLocalOnly:
+    "Seules les données d’Ophel sont retirées, sans effet sur les conversations du site. Annulez avant la fermeture de l’avis avec le compte à rebours.",
+  conversationsMissingKeep: "Pas maintenant",
+  conversationsMissingRemove: "Retirer uniquement les données d’Ophel ({count})",
+  conversationsMissingChanged:
+    "La liste a changé. Les données sont conservées ; vérifiez à nouveau.",
+  conversationsCleanupDone: "{count} entrées Ophel retirées",
+  conversationsCleanupUndoHint:
+    "Se ferme après {seconds} secondes. Survolez ou placez le focus pour mettre le compte à rebours en pause.",
+  conversationsCleanupUndo: "Annuler",
+  conversationsCleanupRestored: "Données, dossiers et étiquettes d’origine restaurés",
+  conversationsSyncNoData:
+    "Impossible de lire les conversations. Les données locales sont conservées. Réessayez plus tard.",
   conversationsSyncDeleteLabel: "Supprimer aussi sur le site",
   conversationsSyncDeleteDesc:
     "Supprimer une conversation dans Ophel supprime aussi l'originale sur le site. Action irréversible.",
@@ -1108,7 +1156,112 @@ export const fr = {
   exportMetaConvTitle: "Titre",
   exportMetaTime: "Date",
   exportMetaSource: "Origine",
+  exportHtmlOutlineAll: "Tout",
+  exportHtmlOutlineQueriesOnly: "Questions",
+  exportHtmlCopied: "Copié",
+  exportHtmlExpandThoughts: "Déplier toutes les réflexions",
+  exportHtmlCollapseThoughts: "Replier toutes les réflexions",
+  exportHtmlCopyTable: "Copier le tableau (Markdown)",
+  exportHtmlCopyMath: "Copier la formule LaTeX",
+  exportHtmlWidthStandard: "Largeur de lecture : Standard",
+  exportHtmlWidthWide: "Largeur de lecture : Large",
+  exportHtmlWidthFull: "Largeur de lecture : Maximale",
   exportNotSupported: "Non supporté ici",
+  // Image export
+  exportToImage: "Image à partager",
+  imageExportTitle: "Exporter en image",
+  imageExportPreview: "Aperçu de l’image",
+  imageExportLayout: "Mode de sortie",
+  imageExportSingle: "Une image longue",
+  imageExportSplit: "Découpage automatique",
+  imageExportSingleLimit:
+    "L’image dépasse la taille sûre à cette résolution. Utilisez la résolution standard ou découpez-la.",
+  imageExportSingleLimitNoScale:
+    "L’image dépasse la taille sûre pour une seule image. Utilisez le découpage automatique.",
+  imageExportUseStandard: "Utiliser la résolution standard",
+  imageExportUseSplit: "Découper automatiquement",
+  imageExportFormat: "Format de l’image",
+  imageExportTheme: "Thème de l’image",
+  imageExportQuality: "Résolution",
+  imageExportStandard: "Standard · 1×",
+  imageExportHigh: "Haute · 2×",
+  imageExportIncludeQuestions: "Inclure les questions",
+  imageExportBranding: "Signature de marque",
+  imageExportBrandingHint: "Afficher le logo et la mention sur chaque image.",
+  imageExportPoweredBy: "Powered by Ophel Atlas",
+  imageExportPreparing: "Préparation de la mise en page, des images et des diagrammes…",
+  imageExportApplying: "Application du format et du filigrane…",
+  imageExportProgress: "Création des images {current} / {total}…",
+  imageExportReadySingle: "1 image prête.",
+  imageExportReady: "Images prêtes : {count}.",
+  imageExportPage: "Image {index} / {total} · {width} × {height}",
+  imageExportOpenPreview: "Ouvrir l’image complète",
+  imageExportDownload: "Télécharger l’image",
+  imageExportDownloadAll: "Tout télécharger (ZIP)",
+  imageExportCopy: "Copier l’image",
+  imageExportCopied: "Copié",
+  imageExportCopyHint:
+    "Seul un PNG unique peut être copié. Téléchargez plusieurs images dans un ZIP.",
+  imageExportCopyPngOnlyHint:
+    "Seules les images PNG peuvent être copiées. Passez en PNG ou téléchargez l’image.",
+  imageExportCopyUnavailable:
+    "Ce navigateur ne permet pas de copier les images. Téléchargez-les pour les partager.",
+  imageExportCopying: "Copie de l’image…",
+  imageExportCopyFailed: "Impossible de copier l’image. Réessayez ou téléchargez-la.",
+  imageExportImageFailed:
+    "Impossible de charger une image. Vérifiez l’accès à la pièce jointe et réessayez.",
+  imageExportDiagramFailed:
+    "Impossible d’afficher un diagramme Mermaid. Vérifiez sa syntaxe et réessayez.",
+  imageExportRenderFailed: "Impossible de créer les images. Veuillez réessayer.",
+  imageExportLimit:
+    "Le contenu dépasse la limite des images. Sélectionnez moins de segments et réessayez.",
+  imageExportContentChanged:
+    "Les segments de la conversation ont changé. Fermez et sélectionnez à nouveau le contenu.",
+  imageExportEmpty:
+    "Aucun contenu à exporter. Incluez les questions ou sélectionnez d’autres segments.",
+  imageExportRetry: "Générer à nouveau",
+
+  imageExportFollowTheme: "Suivre le thème",
+  imageExportContent: "Contenu",
+  imageExportEditTitle: "Titre de l’image",
+  imageExportShowTitle: "Afficher le titre",
+  imageExportShowSource: "Afficher la source",
+  imageExportShowTime: "Afficher la date d’export",
+  imageExportTypography: "Mise en page et apparence",
+  imageExportWidth: "Largeur de l’image",
+  imageExportNarrow: "Étroite",
+  imageExportWide: "Large",
+  imageExportFontSize: "Taille du texte",
+  imageExportSmall: "Petite",
+  imageExportMedium: "Standard",
+  imageExportLarge: "Grande",
+  imageExportAppearance: "Apparence",
+  imageExportPaper: "Papier",
+  imageExportCard: "Carte",
+  imageExportShadow: "Ombre",
+  imageExportWatermark: "Filigrane",
+  imageExportWatermarkText: "Texte du filigrane",
+  imageExportWatermarkPlaceholder: "Saisissez le texte du filigrane",
+  imageExportWatermarkMode: "Position du filigrane",
+  imageExportWatermarkFooter: "Signature en bas",
+  imageExportWatermarkTile: "Répéter sur toute l’image",
+  imageExportWatermarkColor: "Couleur du texte",
+  imageExportWatermarkAutoColor: "Couleur du texte automatique",
+  imageExportWatermarkOpacity: "Opacité",
+  imageExportWatermarkSize: "Taille des caractères",
+  imageExportWatermarkAdvanced: "Réglages avancés du filigrane",
+  imageExportWatermarkRotation: "Rotation",
+  imageExportWatermarkGapX: "Espacement horizontal",
+  imageExportWatermarkGapY: "Espacement vertical",
+  imageExportWatermarkStagger: "Décaler les lignes",
+  imageExportReset: "Rétablir les valeurs",
+  imageExportUndoReset: "Annuler",
+  imageExportRemembered:
+    "Les options sont enregistrées automatiquement. Le titre modifié ne s’applique qu’à cet export.",
+  imageExportZoom: "Zoom de l’aperçu",
+  imageExportFit: "Ajuster à la largeur",
+  imageExportTotalSize: "Total : {size}",
+
   exportToTXT: "TXT",
   exportToHTML: "HTML",
   exportMetaUrl: "Lien",
@@ -1335,7 +1488,8 @@ export const fr = {
 
   // ======== Permission Request Dialog ========
   permAllUrlsTitle: "Accès à Tout",
-  permAllUrlsDesc: "Pour WebDAV et supprimer les filigranes.",
+  permAllUrlsDesc:
+    "Utilisé pour la synchro WebDAV, la suppression des filigranes, l'export d'images/pièces jointes, les Site Packs sans demande par site et éviter la désactivation automatique après mise à jour.",
   permWebdavTitle: "Accès Réseau",
   permWebdavDesc:
     "La synchro WebDAV doit voir votre serveur. Sauvegardes utilisables après acceptation.",
@@ -1353,7 +1507,8 @@ export const fr = {
   permissionDenied: "Refusé",
   revokeConfirmDefault: "Retirer la permission ? Certaines choses s'arrêteront.",
   revokeConfirmNotifications: "Sans alertes ? Éteindra [Notifications].",
-  revokeConfirmWebdav: "Retirer l'accès avancé ? Échouera [Filigranes] et [WebDAV].",
+  revokeConfirmWebdav:
+    "Retirer l'accès avancé ? [Filigranes] et [WebDAV] seront désactivés, et les Site Packs installés pourront nécessiter une réautorisation par site.",
   warning: "Attention",
   windowClosing: "Fermeture...",
   allow: "Accepter",
@@ -1652,13 +1807,14 @@ Donnez le code puis un résumé des améliorations.`,
   exportPackagingLabel: "Méthode d'export Markdown",
   exportDefaultFormatLabel: "Format d'export par défaut",
   exportDefaultFormatDesc:
-    "Définit le format par défaut utilisé par le raccourci clavier et l'export rapide (Markdown / JSON / TXT / HTML)",
+    "Définit le format par défaut utilisé par le raccourci clavier et l'export rapide",
 
   exportPackagingDesc:
     "ZIP inclut le fichier Markdown et les pièces jointes téléchargeables, place les pièces jointes dans assets et les référence avec des chemins relatifs.",
   exportPackagingMarkdown: "Markdown",
   exportPackagingZip: "ZIP",
   exportFormat: "Format d'export",
+  exportQuickCopy: "Copie rapide",
   exportOptions: "Options d'export",
   exportPackagingZipOption: "Créer une archive ZIP (avec pièces jointes)",
   exportConversationTitle: "Exporter la conversation",
@@ -1845,6 +2001,9 @@ Donnez le code puis un résumé des améliorations.`,
   activeSearchFilters: "Filtres de recherche actifs",
   queueClearAll: "Tout effacer",
   queueRemove: "Retirer",
+  queueUndoRemoved: "{count} prompt(s) retiré(s)",
+  queueUndoCleared: "{count} prompt(s) effacé(s)",
+  queueUndoRestored: "{count} prompt(s) restauré(s)",
   queuePlaceholderIdle: "Saisissez le prompt, {key} pour envoyer direct...",
   queuePlaceholderBusy: "IA génère, {key} pour ajouter à la file...",
   queueSend: "Envoyer",
@@ -1859,7 +2018,11 @@ Donnez le code puis un résumé des améliorations.`,
   queueEditSave: "Enregistrer",
   queueEditCancel: "Annuler",
   queueEditedNotSent: "Le contenu de l'éditeur a changé ; l'élément en file n'a pas été envoyé",
+  queueItemFailed: "Échec de l'envoi. Réessayez ou supprimez pour continuer.",
+  queueRetry: "Réessayer",
   queueForceSend: "Forcer l'envoi",
+  queueMoveToFront: "Envoyer ensuite",
+  queueMovedToFront: "Sera envoyé ensuite",
   queueBatchImport: "Ajout en lot",
   queueBatchImportTitle: "Ajouter à la file en lot",
   queueBatchImportDesc:

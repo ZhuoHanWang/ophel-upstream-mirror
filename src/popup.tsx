@@ -75,6 +75,8 @@ const NO_QUICK_ACCESS_ORDER: readonly string[] = []
 function IndexPopup() {
   const supportedPlatforms = useSupportedAiPlatforms()
   const [activeTabUrl, setActiveTabUrl] = useState("")
+  const [activeTabResolved, setActiveTabResolved] = useState(false)
+  const [languageReady, setLanguageReady] = useState(false)
   const settings = useSettingsStore((state) => state.settings)
   const settingsHydrated = useSettingsStore((state) => state._hasHydrated)
   const setSettings = useSettingsStore((state) => state.setSettings)
@@ -141,7 +143,12 @@ function IndexPopup() {
   )
 
   const currentSite = useMemo((): SiteInfo | null => {
-    if (!activeTabUrl) return null
+    void languageReady
+    if (!activeTabUrl) {
+      return activeTabResolved
+        ? { name: t("popupCurrentSite"), url: "", status: "unsupported" }
+        : null
+    }
     if (displayPlatform) {
       const status =
         toggleTarget?.kind === "pack" && !toggleTarget.enabled ? "disabled" : effectiveState.status
@@ -157,7 +164,14 @@ function IndexPopup() {
     } catch {
       return { name: t("popupCurrentSite"), url: "", status: "unsupported" }
     }
-  }, [activeTabUrl, displayPlatform, effectiveState, toggleTarget])
+  }, [
+    activeTabResolved,
+    activeTabUrl,
+    displayPlatform,
+    effectiveState,
+    languageReady,
+    toggleTarget,
+  ])
 
   // 当前标签页实际域名：多入口平台在站点卡片上展示并支持切换
   const currentTabHost = useMemo(() => {
@@ -186,7 +200,6 @@ function IndexPopup() {
   } | null>(null)
   const [toastVisible, setToastVisible] = useState(false)
   const [toastMessage, setToastMessage] = useState("")
-  const [languageReady, setLanguageReady] = useState(false)
 
   useEffect(() => {
     // Load language setting from storage first
@@ -263,7 +276,8 @@ function IndexPopup() {
 
   useEffect(() => {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      setActiveTabUrl(tabs[0]?.url || "")
+      setActiveTabUrl(chrome.runtime.lastError ? "" : tabs?.[0]?.url || "")
+      setActiveTabResolved(true)
     })
   }, [])
 
@@ -556,7 +570,10 @@ function IndexPopup() {
               {displayPlatform && currentTabHost && (
                 <div className="popup-site-entry-anchor">
                   {siteEntryUrls.length > 1 ? (
-                    <Tooltip content={t("popupSwitchSiteEntry")} placement="top">
+                    <Tooltip
+                      content={t("popupSwitchSiteEntry")}
+                      placement="top"
+                      disabled={entryMenuSiteKey === currentSiteMenuKey}>
                       <button
                         className="popup-site-entry-pill switchable"
                         aria-label={t("popupSwitchSiteEntry")}
@@ -664,7 +681,9 @@ function IndexPopup() {
                     onDragEnd={clearSiteDrag}>
                     <Tooltip
                       content={quickAccessTooltip(site)}
-                      triggerStyle={{ width: "100%", display: "flex" }}
+                      disabled={draggedSiteKey !== null || entryMenuSiteKey !== null}
+                      showOnlyWhenTruncated={site.urls.length === 1}
+                      triggerStyle={{ width: "100%", display: "flex", minWidth: 0 }}
                       triggerClassName="popup-tooltip-trigger">
                       <button
                         className={`popup-site-link${site.urls.length === 0 ? " unbound" : ""}`}
@@ -683,6 +702,7 @@ function IndexPopup() {
                         <Tooltip
                           content={t("popupSwitchSiteEntry")}
                           placement="top"
+                          disabled={entryMenuSiteKey !== null || draggedSiteKey !== null}
                           triggerStyle={{ position: "absolute", top: 4, right: 4, zIndex: 2 }}>
                           <button
                             className="popup-site-entry-switch"

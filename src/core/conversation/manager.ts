@@ -7,6 +7,7 @@ import type {
   SiteDeleteConversationResult,
 } from "~adapters/base"
 import { SITE_IDS, type Folder } from "~constants"
+import { showImageExportDialog } from "~core/image-export-dialog-bridge"
 import {
   getConversationsForSiteInstance,
   getConversationsStore,
@@ -18,6 +19,11 @@ import { getTagsStore, useTagsStore } from "~stores/tags-store"
 import { stripQuickQuoteMarkers } from "~core/quick-quote-marker"
 import { sanitizeConversationTitleCandidate } from "~utils/conversation-title"
 import { DOMToolkit } from "~utils/dom-toolkit"
+import {
+  CONVERSATION_FULL_SYNC_READY_TIMEOUT_MS,
+  CONVERSATION_LIST_READY_TIMEOUT_MS,
+  waitForConversationLoad,
+} from "~utils/conversation-list-loader"
 import {
   consolidateThoughtBlocks,
   createExportMetadata,
@@ -37,6 +43,8 @@ import {
   htmlToMarkdown,
 } from "~utils/exporter"
 import { getAllLocalizedTexts, t } from "~utils/i18n"
+import { normalizeMarkdownHeadings } from "~utils/markdown-headings"
+import { EVENT_PAGE_URL_CHANGE } from "~utils/messaging"
 import { getTopScrollPosition } from "~utils/scroll-helper"
 import { createSiteScopedStorageKey, resolvePersistedSiteInstanceKey } from "~utils/site-identity"
 import { consumeRestoreFlag, type ExportPackaging, type ExportStyle } from "~utils/storage"
@@ -49,7 +57,12 @@ import {
   readConversationSignature,
   waitForConversationReady,
 } from "./open-for-export"
-import type { Conversation, ConversationData, Tag } from "./types"
+import {
+  CONVERSATION_CID_VERSION,
+  type Conversation,
+  type ConversationData,
+  type Tag,
+} from "./types"
 
 export type { Conversation, ConversationData, Folder, Tag }
 
@@ -80,13 +93,19 @@ export type ConversationExportRoute = "current" | "api" | "open-first"
 
 export type ConversationOpenResult = "ready" | "blocked" | "failed"
 
-export type ConversationSegmentedExportMode = "zip-markdown" | "merged-markdown" | "clipboard"
+export type ConversationSegmentedExportMode =
+  | "zip-markdown"
+  | "merged-markdown"
+  | "clipboard"
+  | "image"
 
 /**
  * 历史分页加载的总时长预算。
  * 收敛条件满足（高度连续 3 轮稳定）时立即结束；预算触顶则继续导出但标记"历史可能不完整"。
  */
 const HISTORY_LOAD_TIME_BUDGET_MS = 5 * 60 * 1000
+const CONVERSATION_SYNC_CANCELLED_BY_USER = "conversation-sync-cancelled-by-user"
+const INITIAL_SYNC_NOTICE_DELAY_MS = 150
 
 /**
  * 高度收敛后、适配器仍报告历史起点缺口时的补载预算。
@@ -149,11 +168,30 @@ export interface ConversationBatchDeleteResult {
 export interface ConversationSyncResult {
   newCount: number
   updatedCount: number
-  deletedCount: number
 }
 
 interface ConversationSyncOptions {
-  syncDeleted?: boolean
+  items?: ConversationInfo[]
+}
+
+export interface ConversationSyncReview {
+  context: string
+  missingIds: string[]
+  dismissed: boolean
+  undoCount: number
+  undoRevision: number
+}
+
+export interface ConversationSyncProgress {
+  initial: boolean
+  stage: "loading" | "saving" | "stopping"
+  loadedCount: number
+  showNotice: boolean
+}
+
+export interface ConversationFullSyncResult extends ConversationSyncResult {
+  status: "complete" | "partial" | "cancelled" | "failed"
+  loadedCount: number
 }
 
 interface ConversationExportData {
@@ -177,12 +215,6 @@ export interface ConversationExportOptions {
 
 type ConversationExportDataOptions = ConversationExportOptions
 
-interface AutoFullSyncResult {
-  scannedCount: number
-  changedCount: number
-  loadSucceeded: boolean
-}
-
 type GeminiCidMigrationResult = "migrated" | "pending_email" | "noop"
 
 export class ConversationManager {
@@ -195,7 +227,22 @@ export class ConversationManager {
   private pollInterval: ReturnType<typeof setTimeout> | null = null
   private geminiMigrationTimer: ReturnType<typeof setTimeout> | null = null
   private geminiMigrationRetryCount = 0
-  private initialAutoFullSyncPromise: Promise<void> | null = null
+  private syncTask: Promise<ConversationFullSyncResult> | null = null
+  private syncAbortController: AbortController | null = null
+  private syncProgress: ConversationSyncProgress | null = null
+  private syncProgressListeners = new Set<() => void>()
+  // 核对结果与撤销仅在当前页面保留，不把不确定的站点状态写入用户元数据。
+  private syncReview: ConversationSyncReview | null = null
+  private syncReviewListeners = new Set<() => void>()
+  private syncReviewCheckTimer: ReturnType<typeof setInterval> | null = null
+  private cleanupUndo: Conversation[] = []
+  private cleanupUndoSequence = 0
+  private pendingInitialSync: {
+    context: string
+    accountKey: string
+    awaitingAccount: boolean
+    resumeTimer: ReturnType<typeof setTimeout> | null
+  } | null = null
   private conversationListUnsubscribe: (() => void) | null = null
   private destroyed = false
 
@@ -275,6 +322,7 @@ export class ConversationManager {
    * 触发数据变更通知
    */
   notifyDataChange() {
+    this.pruneSyncReview()
     this.onChangeCallbacks.forEach((cb) => cb())
   }
 
@@ -283,14 +331,11 @@ export class ConversationManager {
   }
 
   async init() {
-    if (
-      this.siteAdapter.getFeatureCapabilityPolicy() === "strict" &&
-      !this.siteAdapter.hasFeatureCapability("conversation-list")
-    )
-      return
+    if (!this.siteAdapter.hasFeatureCapability("conversation-list")) return
 
     // 等待所有 stores hydration 完成
     await this.waitForHydration()
+    if (this.destroyed) return
 
     // Gemini 老用户升级迁移：将旧版数字 cid 自动迁移为当前账号邮箱 cid
     const migrateResult = this.tryMigrateGeminiLegacyCidToEmail()
@@ -301,6 +346,9 @@ export class ConversationManager {
     // 清理历史 ChatGPT 对话中残留的 "personal" cid，归一化为 undefined（默认个人空间）
     this.repairLegacyChatgptPersonalCid()
 
+    // cid 取数口径变更（如 ChatGPT 从 _account 换成空间 ID）后的存量迁移
+    this.repairLegacyAccountCid()
+
     // 修复历史数据中 folderId 指向已不存在文件夹的对话（面板只按现有文件夹渲染，
     // 这类对话会不可见）。同步的更新分支也会修复 folderId，但只覆盖本次侧边栏
     // 扫到的对话；这里在启动时兜底修复其余对话。
@@ -309,25 +357,29 @@ export class ConversationManager {
 
     // 检查是否刚恢复了备份数据，如果是则跳过自动同步以保持备份的干净状态
     const isRestore = await consumeRestoreFlag()
+    if (this.destroyed) return
 
     // 首次安装或当前站点数据为空时，自动加载全部对话
     const currentSiteCount = Object.keys(this.getAllConversations()).length
+    const initialSyncKey = this.getInitialSyncKey()
+    const initialSyncState = getConversationsStore().initialSyncStates[initialSyncKey]
     const shouldRunInitialAutoFullSync =
-      currentSiteCount === 0 && this.siteAdapter.loadAllConversations && !isRestore
+      !isRestore &&
+      (this.siteAdapter.getCurrentCid() === undefined ||
+        (initialSyncState !== "complete" &&
+          (initialSyncState === "pending" || currentSiteCount === 0)))
 
-    if (shouldRunInitialAutoFullSync) {
-      try {
-        await this.runInitialAutoFullSync()
-      } catch (error) {
-        console.warn("[ConversationManager] Initial auto conversation sync failed:", error)
-      }
+    const initialSync = shouldRunInitialAutoFullSync
+      ? this.syncAllConversations({ initial: true })
+      : null
+    if (!initialSync && !isRestore) {
+      const { newCount, updatedCount } = this.syncConversations(null, true)
+      if (newCount > 0 || updatedCount > 0) this.notifyDataChange()
     }
-
-    // 异步初始化期间面板可能已卸载，销毁后不能再挂观察者和订阅
-    if (this.destroyed) return
 
     this.startSidebarObserver()
     this.subscribeConversationListSource()
+    if (initialSync) await initialSync
   }
 
   /**
@@ -338,6 +390,8 @@ export class ConversationManager {
     if (this.conversationListUnsubscribe) return
 
     this.conversationListUnsubscribe = this.siteAdapter.onConversationListChange(() => {
+      if (this.destroyed || this.syncTask) return
+      this.schedulePendingInitialSync()
       const { newCount, updatedCount } = this.syncConversations(null, true)
       if (newCount > 0 || updatedCount > 0) {
         this.notifyDataChange()
@@ -358,9 +412,45 @@ export class ConversationManager {
       if (
         (conversation.siteId === SITE_IDS.CHATGPT ||
           conversation.siteInstanceKey === SITE_IDS.CHATGPT) &&
+        (conversation.cidVersion ?? 0) < CONVERSATION_CID_VERSION &&
         conversation.cid === "personal"
       ) {
-        const cleaned = { ...conversation }
+        const cleaned = { ...conversation, cidVersion: CONVERSATION_CID_VERSION }
+        delete cleaned.cid
+        nextConversations[storageKey] = cleaned
+        changed = true
+      } else {
+        nextConversations[storageKey] = conversation
+      }
+    }
+
+    if (changed) {
+      useConversationsStore.setState({ conversations: nextConversations })
+      this.notifyDataChange()
+    }
+  }
+
+  /**
+   * cid 取数口径变更站点的存量迁移：把仍挂着旧 cid 的对话清成 undefined。
+   * 旧 cid 与新 getCurrentCid() 不匹配会被 matchesCid 过滤掉（对用户表现为数据消失）；
+   * 清成 undefined 后回到「无 cid 全空间可见」，再由后续同步按当前账号渐进盖章归位。
+   * 只处理旧归属版本；同步认领或已迁移的记录不再清空，旧备份仍可逐条迁移。
+   */
+  private repairLegacyAccountCid(): void {
+    const legacyCid = this.siteAdapter.getLegacyCid?.()
+    if (!legacyCid) return
+
+    const all = this.storedConversations
+    let changed = false
+    const nextConversations: Record<string, Conversation> = {}
+
+    for (const [storageKey, conversation] of Object.entries(all)) {
+      if (
+        this.isCurrentSiteInstance(conversation) &&
+        (conversation.cidVersion ?? 0) < CONVERSATION_CID_VERSION &&
+        conversation.cid === legacyCid
+      ) {
+        const cleaned = { ...conversation, cidVersion: CONVERSATION_CID_VERSION }
         delete cleaned.cid
         nextConversations[storageKey] = cleaned
         changed = true
@@ -418,6 +508,7 @@ export class ConversationManager {
 
   // Gemini 老数据迁移：数字 cid(0/1/2...) -> 当前邮箱 cid
   private tryMigrateGeminiLegacyCidToEmail(): GeminiCidMigrationResult {
+    if (this.destroyed) return "noop"
     if (this.siteAdapter.getSiteId() !== SITE_IDS.GEMINI) return "noop"
     const all = this.storedConversations
     const geminiEntries = Object.entries(all).filter(([_, conv]) => this.isGeminiConversation(conv))
@@ -461,7 +552,7 @@ export class ConversationManager {
 
     useConversationsStore.setState({ conversations: nextConversations })
     this.notifyDataChange()
-    console.warn(
+    console.debug(
       `[ConversationManager] Gemini legacy cid migrated: ${sourceLegacyCid} -> ${currentCid}, updated ${toMigrate.length} conversations.`,
     )
     return "migrated"
@@ -475,6 +566,10 @@ export class ConversationManager {
     this.geminiMigrationRetryCount = 0
 
     this.geminiMigrationTimer = setInterval(() => {
+      if (this.destroyed) {
+        this.stopGeminiMigrationRetry()
+        return
+      }
       const result = this.tryMigrateGeminiLegacyCidToEmail()
       this.geminiMigrationRetryCount += 1
 
@@ -543,143 +638,512 @@ export class ConversationManager {
     )
   }
 
-  private async waitForSidebarReady(timeoutMs = 10000): Promise<boolean> {
-    const start = Date.now()
-    while (Date.now() - start < timeoutMs) {
-      if (this.siteAdapter.getSidebarScrollContainer()) return true
-      await this.delay(250)
-    }
-    return false
+  private getInitialSyncKey(): string {
+    return JSON.stringify([this.siteInstanceKey, this.siteAdapter.getCurrentCid() || ""])
   }
 
-  private async runInitialAutoFullSync(): Promise<void> {
-    if (this.initialAutoFullSyncPromise) {
-      return this.initialAutoFullSyncPromise
-    }
+  getSyncProgress = (): ConversationSyncProgress | null => this.syncProgress
 
-    this.initialAutoFullSyncPromise = this.autoFullSyncWithRetry().finally(() => {
-      this.initialAutoFullSyncPromise = null
+  subscribeSyncProgress = (listener: () => void): (() => void) => {
+    this.syncProgressListeners.add(listener)
+    return () => this.syncProgressListeners.delete(listener)
+  }
+
+  private setSyncProgress(progress: ConversationSyncProgress | null): void {
+    this.syncProgress = progress
+    this.syncProgressListeners.forEach((listener) => listener())
+  }
+
+  getSyncReview = (): ConversationSyncReview | null => {
+    if (this.syncReview?.context !== this.siteAdapter.getConversationSyncContext()) return null
+    return this.syncReview
+  }
+
+  subscribeSyncReview = (listener: () => void): (() => void) => {
+    this.syncReviewListeners.add(listener)
+    const checkContext = () => this.pruneSyncReview()
+    const events = [EVENT_PAGE_URL_CHANGE, "popstate", "hashchange"]
+    events.forEach((event) => window.addEventListener(event, checkContext))
+    this.syncSyncReviewContextTimer()
+    return () => {
+      this.syncReviewListeners.delete(listener)
+      events.forEach((event) => window.removeEventListener(event, checkContext))
+      this.syncSyncReviewContextTimer()
+    }
+  }
+
+  private syncSyncReviewContextTimer(): void {
+    // 仅在存在真实待核对/待撤销条目且有订阅者时运行 1s 上下文检查，
+    // 避免手动同步 0 缺失（syncReview 非空但 missingIds/undoCount 均为 0）后永久空转轮询
+    const shouldRun =
+      Boolean(
+        this.syncReview && (this.syncReview.missingIds.length > 0 || this.syncReview.undoCount > 0),
+      ) && this.syncReviewListeners.size > 0
+    if (shouldRun && !this.syncReviewCheckTimer) {
+      this.syncReviewCheckTimer = setInterval(() => this.pruneSyncReview(), 1000)
+    } else if (!shouldRun && this.syncReviewCheckTimer) {
+      clearInterval(this.syncReviewCheckTimer)
+      this.syncReviewCheckTimer = null
+    }
+  }
+
+  private setSyncReview(review: ConversationSyncReview | null): void {
+    this.syncReview = review
+    this.syncSyncReviewContextTimer()
+    this.syncReviewListeners.forEach((listener) => listener())
+  }
+
+  private pruneSyncReview(observedIds: Set<string> = new Set()): void {
+    const review = this.syncReview
+    if (!review) return
+    if (review.context !== this.siteAdapter.getConversationSyncContext()) {
+      this.cleanupUndo = []
+      this.setSyncReview(null)
+      return
+    }
+    const conversations = this.getAllConversations()
+    const missingIds = review.missingIds.filter((id) => conversations[id] && !observedIds.has(id))
+    if (missingIds.length !== review.missingIds.length) {
+      this.setSyncReview({ ...review, missingIds })
+    }
+  }
+
+  dismissSyncReview = (): void => {
+    const review = this.getSyncReview()
+    if (review) this.setSyncReview({ ...review, dismissed: true })
+  }
+
+  /** 清理核对中选定的本地记录，绝不走站点删除路径。 */
+  removeMissingConversations(ids: string[], context: string): number {
+    this.pruneSyncReview(new Set(this.siteAdapter.getConversationList().map((item) => item.id)))
+    const review = this.getSyncReview()
+    if (!review || review.context !== context || this.syncTask || this.destroyed) return 0
+    const candidates = new Set(review.missingIds)
+    const conversations = this.getAllConversations()
+    const targets = Array.from(new Set(ids))
+      .filter((id) => candidates.has(id) && conversations[id])
+      .map((id) => conversations[id])
+    if (targets.length === 0) return 0
+
+    // 多次清理合并为一个可撤销批次，避免第二次操作丢掉第一次的元数据。
+    this.cleanupUndo = Array.from(
+      new Map([...this.cleanupUndo, ...targets].map((conv) => [conv.id, conv])).values(),
+    )
+    getConversationsStore().applyConversationChanges({
+      deleteIds: targets.map((conv) => this.getConversationStorageKey(conv.id)),
     })
-
-    return this.initialAutoFullSyncPromise
+    const removedIds = new Set(targets.map((conv) => conv.id))
+    this.setSyncReview({
+      ...review,
+      missingIds: review.missingIds.filter((id) => !removedIds.has(id)),
+      undoCount: this.cleanupUndo.length,
+      undoRevision: ++this.cleanupUndoSequence,
+    })
+    this.notifyDataChange()
+    return targets.length
   }
 
-  private async autoFullSyncWithRetry(): Promise<void> {
-    const maxAttempts = 4
-    const retryDelayMs = 2500
-    const requiredStableAttempts = 2
-    let bestScannedCount = 0
-    let stableAttempts = 0
+  expireCleanupUndo(context: string, revision: number): void {
+    const review = this.getSyncReview()
+    if (!review || review.context !== context || review.undoRevision !== revision) return
+    this.cleanupUndo = []
+    this.setSyncReview({ ...review, undoCount: 0 })
+  }
 
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const sidebarReady = await this.waitForSidebarReady(attempt === 0 ? 10000 : 5000)
-      if (!sidebarReady) {
-        if (attempt < maxAttempts - 1) {
-          await this.delay(retryDelayMs)
+  undoMissingConversationCleanup = (): number => {
+    const review = this.getSyncReview()
+    if (!review || this.syncTask || this.destroyed || this.cleanupUndo.length === 0) return 0
+    const conversations = this.getAllConversations()
+    const folderIds = new Set(this.folders.map((folder) => folder.id))
+    const tagIds = new Set(this.tags.map((tag) => tag.id))
+    const restored = this.cleanupUndo.map((conv) => ({
+      ...conv,
+      // 重新被同步到的记录保留站点最新标题/链接，恢复用户整理的元数据。
+      title: conversations[conv.id]?.title ?? conv.title,
+      url: conversations[conv.id]?.url ?? conv.url,
+      folderId: folderIds.has(conv.folderId) ? conv.folderId : "inbox",
+      tagIds: conv.tagIds?.filter((id) => tagIds.has(id)),
+      updatedAt: Date.now(),
+    }))
+    getConversationsStore().applyConversationChanges({ upserts: restored })
+    this.cleanupUndo = []
+    this.setSyncReview({ ...review, undoCount: 0 })
+    this.notifyDataChange()
+    return restored.length
+  }
+
+  cancelSync = (): void => {
+    this.clearPendingInitialSync()
+    if (this.syncProgress) this.setSyncProgress({ ...this.syncProgress, stage: "stopping" })
+    this.syncAbortController?.abort(CONVERSATION_SYNC_CANCELLED_BY_USER)
+  }
+
+  syncAllConversations(
+    options: { initial?: boolean; targetFolderId?: string } = {},
+  ): Promise<ConversationFullSyncResult> {
+    if (this.destroyed) {
+      return Promise.resolve({ status: "cancelled", loadedCount: 0, newCount: 0, updatedCount: 0 })
+    }
+    if (this.syncTask) return this.syncTask
+
+    if (options.initial) {
+      const accountKey = this.getInitialSyncKey()
+      if (this.pendingInitialSync) {
+        this.movePendingInitialSyncState(this.pendingInitialSync.accountKey, accountKey)
+        this.pendingInitialSync.accountKey = accountKey
+      }
+      if (!this.pendingInitialSync) {
+        this.pendingInitialSync = {
+          context: this.siteAdapter.getConversationSyncContext(),
+          accountKey,
+          awaitingAccount: this.siteAdapter.getCurrentCid() === undefined,
+          resumeTimer: null,
         }
-        continue
+        getConversationsStore().setInitialSyncState(accountKey, "pending")
       }
+    } else {
+      this.clearPendingInitialSync()
+    }
 
-      const result = await this.autoFullSync()
-      const hasGrowth = result.scannedCount > bestScannedCount
+    const controller = new AbortController()
+    this.syncAbortController = controller
+    this.syncTask = Promise.resolve()
+      .then(() => this.performFullSync(options, controller))
+      .finally(() => {
+        this.syncTask = null
+        this.syncAbortController = null
+        this.setSyncProgress(null)
+        this.schedulePendingInitialSync()
+      })
+    this.setSyncProgress({
+      initial: options.initial ?? false,
+      stage: "loading",
+      loadedCount: 0,
+      showNotice: !options.initial,
+    })
+    return this.syncTask
+  }
 
-      if (hasGrowth) {
-        bestScannedCount = result.scannedCount
-        stableAttempts = 0
-      } else if (result.loadSucceeded && result.scannedCount > 0 && result.changedCount === 0) {
-        stableAttempts++
-      }
+  private clearPendingInitialSync(): void {
+    if (this.pendingInitialSync?.resumeTimer) {
+      clearTimeout(this.pendingInitialSync.resumeTimer)
+    }
+    this.pendingInitialSync = null
+  }
 
-      if (
-        result.loadSucceeded &&
-        result.scannedCount > 0 &&
-        stableAttempts >= requiredStableAttempts
-      ) {
-        break
-      }
-
-      if (attempt < maxAttempts - 1) {
-        await this.delay(retryDelayMs)
-      }
+  private movePendingInitialSyncState(previousKey: string, accountKey: string): void {
+    if (previousKey === accountKey) return
+    const store = getConversationsStore()
+    if (store.initialSyncStates[previousKey] !== "pending") return
+    store.setInitialSyncState(previousKey, null)
+    if (store.initialSyncStates[accountKey] !== "complete") {
+      store.setInitialSyncState(accountKey, "pending")
     }
   }
 
-  private async autoFullSync(): Promise<AutoFullSyncResult> {
-    const loadResult = await this.siteAdapter.loadAllConversations()
-    await this.delay(400)
-
-    if (loadResult === false) {
-      const { newCount, updatedCount } = this.syncConversations(null, true)
-      const changedCount = newCount + updatedCount
-
-      if (changedCount > 0) {
-        this.notifyDataChange()
+  private schedulePendingInitialSync(): void {
+    const pending = this.pendingInitialSync
+    if (!pending || this.destroyed || this.syncTask) return
+    if (pending.awaitingAccount && this.siteAdapter.getCurrentCid() === undefined) {
+      if (pending.resumeTimer === null) {
+        pending.resumeTimer = setTimeout(() => {
+          pending.resumeTimer = null
+          this.schedulePendingInitialSync()
+        }, 1000)
       }
+      return
+    }
+    const accountResolved = pending.awaitingAccount
+    if (accountResolved && pending.resumeTimer !== null) {
+      clearTimeout(pending.resumeTimer)
+      pending.resumeTimer = null
+    }
+    const context = this.siteAdapter.getConversationSyncContext()
+    if (pending.context !== context && !accountResolved) {
+      this.clearPendingInitialSync()
+      return
+    }
+    const accountKey = this.getInitialSyncKey()
+    const store = getConversationsStore()
+    this.movePendingInitialSyncState(pending.accountKey, accountKey)
+    pending.accountKey = accountKey
+    pending.context = context
+    pending.awaitingAccount = false
+    if (store.initialSyncStates[accountKey] === "complete") {
+      this.clearPendingInitialSync()
+      this.notifyDataChange()
+      return
+    }
+    if (pending.resumeTimer !== null) return
+    if (!accountResolved && !this.siteAdapter.getConversationList().some((item) => item.id)) return
+    store.setInitialSyncState(accountKey, "pending")
+    pending.resumeTimer = setTimeout(() => {
+      pending.resumeTimer = null
+      if (this.pendingInitialSync !== pending || this.destroyed || this.syncTask) return
+      if (pending.context !== this.siteAdapter.getConversationSyncContext()) {
+        this.clearPendingInitialSync()
+        return
+      }
+      void this.syncAllConversations({ initial: true })
+    }, 200)
+  }
 
-      return {
-        scannedCount: this.siteAdapter.getConversationList().length,
-        changedCount,
-        loadSucceeded: false,
+  private async performFullSync(
+    options: { initial?: boolean; targetFolderId?: string },
+    controller: AbortController,
+  ): Promise<ConversationFullSyncResult> {
+    const initial = options.initial ?? false
+    let original: Record<string, Conversation> = {}
+    const collected = new Map<string, ConversationInfo>()
+    const scrollPositions = new Map<Element, number>()
+    let navigationHref = window.location.href
+    let expectedNavigationHref: string | null = null
+    let syncContext = this.siteAdapter.getConversationSyncContext()
+    let accountKey = this.getInitialSyncKey()
+    let userTookControl = false
+    let timedOut = false
+    let noticeTimer: ReturnType<typeof setTimeout> | null = null
+    let status: ConversationFullSyncResult["status"] = "partial"
+    const targetFolderId = options.targetFolderId ?? null
+
+    const hasNavigationChanged = () => {
+      const href = window.location.href
+      if (href === expectedNavigationHref) {
+        navigationHref = href
+        expectedNavigationHref = null
+      }
+      return href !== navigationHref
+    }
+    const onNavigationChange = () => {
+      if (!hasNavigationChanged()) return
+      userTookControl = true
+      this.clearPendingInitialSync()
+      controller.abort()
+    }
+    const navigationEvents = [EVENT_PAGE_URL_CHANGE, "popstate", "hashchange"]
+    navigationEvents.forEach((event) => window.addEventListener(event, onNavigationChange))
+
+    const rememberPosition = () => {
+      const container = this.siteAdapter.getSidebarScrollContainer()
+      if (container && !scrollPositions.has(container)) {
+        scrollPositions.set(container, container.scrollTop)
       }
     }
+    const onUserInteraction = (event: Event) => {
+      if (!event.isTrusted || !(event.target instanceof Node)) return
+      const container = this.siteAdapter.getSidebarScrollContainer()
+      if (!container?.contains(event.target)) return
+      userTookControl = true
+      this.clearPendingInitialSync()
+      controller.abort()
+    }
+    const events = ["wheel", "touchstart", "pointerdown", "keydown"]
+    events.forEach((event) => document.addEventListener(event, onUserInteraction, true))
+    const timeout = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, 120000)
 
-    const maxRounds = 10
-    const maxStableRounds = 2
-    let stableRounds = 0
-    let lastListCount = this.siteAdapter.getConversationList().length
-    let totalNewCount = 0
-    let totalUpdatedCount = 0
+    const updateProgress = (stage: ConversationSyncProgress["stage"]) => {
+      this.setSyncProgress({
+        initial,
+        stage,
+        loadedCount: collected.size,
+        showNotice: this.syncProgress?.showNotice ?? false,
+      })
+    }
 
-    for (let i = 0; i < maxRounds; i++) {
-      if (i > 0) {
-        const container = this.siteAdapter.getSidebarScrollContainer()
-        if (!container) break
-
-        const el = container as HTMLElement
-        el.scrollTop = el.scrollHeight
-        el.dispatchEvent(new Event("scroll", { bubbles: true }))
-        await this.delay(400)
+    const collect = (items: ConversationInfo[]) => {
+      controller.signal.throwIfAborted()
+      const currentKey = this.getInitialSyncKey()
+      if (hasNavigationChanged() || this.siteAdapter.getConversationSyncContext() !== syncContext) {
+        userTookControl = true
+        this.clearPendingInitialSync()
+        controller.abort()
+        controller.signal.throwIfAborted()
       }
+      if (currentKey !== accountKey) {
+        this.movePendingInitialSyncState(accountKey, currentKey)
+        accountKey = currentKey
+      }
+      if (initial && !getConversationsStore().initialSyncStates[accountKey]) {
+        getConversationsStore().setInitialSyncState(accountKey, "pending")
+      }
+      rememberPosition()
+      items.forEach((item) => {
+        if (item.id) collected.set(item.id, item)
+      })
+      const changes = this.syncConversations(targetFolderId, true, { items })
+      if (changes.newCount > 0 || changes.updatedCount > 0) this.notifyDataChange()
+      updateProgress("loading")
+    }
 
-      const { newCount, updatedCount } = this.syncConversations(null, true)
-      totalNewCount += newCount
-      totalUpdatedCount += updatedCount
-
-      if (newCount > 0 || updatedCount > 0) {
+    try {
+      if (this.destroyed) controller.abort()
+      controller.signal.throwIfAborted()
+      const readyDeadline =
+        Date.now() +
+        (initial ? CONVERSATION_FULL_SYNC_READY_TIMEOUT_MS : CONVERSATION_LIST_READY_TIMEOUT_MS)
+      // 身份未就绪时不读取列表，避免把初始化延迟当成切号，也不接收未知归属的响应。
+      while (this.siteAdapter.getCurrentCid() === undefined) {
+        if (Date.now() >= readyDeadline) {
+          timedOut = true
+          controller.abort(new Error("Conversation account identity is not ready"))
+          controller.signal.throwIfAborted()
+        }
+        await waitForConversationLoad(200, controller.signal)
+      }
+      controller.signal.throwIfAborted()
+      syncContext = this.siteAdapter.getConversationSyncContext()
+      const readyAccountKey = this.getInitialSyncKey()
+      if (initial) {
+        this.movePendingInitialSyncState(accountKey, readyAccountKey)
+        if (this.pendingInitialSync) {
+          this.pendingInitialSync.context = syncContext
+          this.pendingInitialSync.accountKey = readyAccountKey
+          this.pendingInitialSync.awaitingAccount = false
+        }
+      }
+      accountKey = readyAccountKey
+      original = this.getAllConversations()
+      if (initial && getConversationsStore().initialSyncStates[accountKey] === "complete") {
+        this.clearPendingInitialSync()
+        const items = this.siteAdapter.getConversationList()
+        const changes = this.syncConversations(null, true, { items })
+        // 身份就绪会改变可见对话范围，即使记录未变化也需要刷新消费者。
         this.notifyDataChange()
+        return { status: "complete", loadedCount: items.length, ...changes }
       }
-
-      await this.delay(300)
-
-      const currentListCount = this.siteAdapter.getConversationList().length
-      const hasProgress = newCount > 0 || currentListCount > lastListCount
-      if (hasProgress) {
-        lastListCount = Math.max(lastListCount, currentListCount)
-        stableRounds = 0
+      rememberPosition()
+      const complete = await this.siteAdapter.loadAllConversations({
+        signal: controller.signal,
+        // 手动同步用适配器默认就绪等待；首次同步放宽，慢渲染侧栏由 pending 重试兜底
+        readyTimeoutMs: initial ? CONVERSATION_FULL_SYNC_READY_TIMEOUT_MS : undefined,
+        onNavigation: (url) => {
+          onNavigationChange()
+          controller.signal.throwIfAborted()
+          expectedNavigationHref = new URL(url, window.location.href).href
+        },
+        onProgress: (items) => {
+          collect(items)
+          if (items.some((item) => item.id)) this.clearPendingInitialSync()
+          if (initial && collected.size > 0 && noticeTimer === null) {
+            // Some adapters report their first batch at completion. Avoid flashing the notice.
+            noticeTimer = setTimeout(() => {
+              const progress = this.syncProgress
+              if (progress?.stage === "loading" && !controller.signal.aborted) {
+                this.setSyncProgress({ ...progress, showNotice: true })
+              }
+            }, INITIAL_SYNC_NOTICE_DELAY_MS)
+          }
+        },
+      })
+      collect(this.siteAdapter.getConversationList())
+      if (this.destroyed) {
+        controller.abort()
+        controller.signal.throwIfAborted()
+      }
+      // 空账号收尾：容器已就绪但列表为空时按完成处理。
+      // 晚到的对话由观察者/接口订阅增量补入，避免空账号每次打开都重试全量同步
+      const syncComplete = complete || (initial && this.isConversationListDefinitelyEmpty())
+      updateProgress("saving")
+      this.syncConversations(targetFolderId, true, {
+        items: Array.from(collected.values()),
+      })
+      if (syncComplete && !initial && collected.size > 0) {
+        const previous = this.getSyncReview()
+        const current = this.getAllConversations()
+        const missingIds = Object.keys(original).filter((id) => !collected.has(id) && current[id])
+        const previousIds = new Set(previous?.missingIds)
+        this.setSyncReview({
+          context: syncContext,
+          missingIds,
+          dismissed: Boolean(previous?.dismissed) && missingIds.every((id) => previousIds.has(id)),
+          undoCount: previous?.undoCount ?? 0,
+          undoRevision: this.cleanupUndoSequence,
+        })
+      }
+      this.notifyDataChange()
+      if (syncComplete) {
+        this.clearPendingInitialSync()
+        getConversationsStore().setInitialSyncState(accountKey, "complete")
+        status = "complete"
+      }
+    } catch (error) {
+      if (controller.signal.aborted) {
+        if (!timedOut) this.clearPendingInitialSync()
+        status = timedOut ? "partial" : "cancelled"
       } else {
-        stableRounds++
+        this.clearPendingInitialSync()
+        status = "failed"
+        console.warn("[ConversationManager] Full conversation sync failed:", error)
       }
-
-      if (stableRounds >= maxStableRounds) break
+    } finally {
+      clearTimeout(timeout)
+      if (noticeTimer !== null) clearTimeout(noticeTimer)
+      navigationEvents.forEach((event) => window.removeEventListener(event, onNavigationChange))
+      events.forEach((event) => document.removeEventListener(event, onUserInteraction, true))
+      if (
+        !userTookControl &&
+        controller.signal.reason !== CONVERSATION_SYNC_CANCELLED_BY_USER &&
+        !this.destroyed &&
+        !hasNavigationChanged() &&
+        this.siteAdapter.getConversationSyncContext() === syncContext &&
+        this.getInitialSyncKey() === accountKey
+      ) {
+        const container = this.siteAdapter.getSidebarScrollContainer()
+        if (container?.isConnected && scrollPositions.size > 0) {
+          container.scrollTop = initial
+            ? 0
+            : scrollPositions.get(container) ?? scrollPositions.values().next().value ?? 0
+        }
+      }
     }
 
-    return {
-      scannedCount: this.siteAdapter.getConversationList().length,
-      changedCount: totalNewCount + totalUpdatedCount,
-      loadSucceeded: true,
+    const current = this.getAllConversations()
+    const result: ConversationFullSyncResult = {
+      status,
+      loadedCount: collected.size,
+      newCount: Array.from(collected.keys()).filter((id) => !original[id] && current[id]).length,
+      updatedCount: Array.from(collected.keys()).filter(
+        (id) => original[id] && current[id] && original[id] !== current[id],
+      ).length,
     }
+    const shouldShowResult = initial ? result.loadedCount > 0 : status !== "complete"
+    if (!this.destroyed && shouldShowResult) {
+      const messageKey = {
+        complete: "conversationsInitialSyncComplete",
+        partial: "conversationsSyncPartial",
+        cancelled: "conversationsSyncCancelled",
+        failed: "conversationsSyncFailed",
+      }[status]
+      showToast(t(messageKey, { count: String(result.loadedCount) }), 4000)
+    }
+    return result
   }
 
-  private delay(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms))
+  /**
+   * 判定列表为"确定为空"（而非尚未渲染）：滚动容器已挂载但没有任何对话。
+   * 仅用于初始同步的空账号收尾；手动同步保持严格，避免把未加载当成完整结果
+   */
+  private isConversationListDefinitelyEmpty(): boolean {
+    if (this.siteAdapter.getConversationList().some((item) => item.id)) return false
+    return this.siteAdapter.getSidebarScrollContainer() !== null
   }
 
   destroy() {
     this.destroyed = true
+    this.cancelSync()
     this.stopGeminiMigrationRetry()
     this.stopSidebarObserver()
     this.conversationListUnsubscribe?.()
     this.conversationListUnsubscribe = null
+    this.cleanupUndo = []
+    this.setSyncReview(null)
+    if (this.syncReviewCheckTimer) {
+      clearInterval(this.syncReviewCheckTimer)
+      this.syncReviewCheckTimer = null
+    }
   }
 
   updateSettings(settings: { syncUnpin: boolean; syncDelete?: boolean }) {
@@ -702,6 +1166,7 @@ export class ConversationManager {
     this.observerConfig = config
 
     const startObserverRetry = (retryCount = 0) => {
+      if (this.destroyed) return
       const maxRetries = 5
       const retryDelay = 1000
 
@@ -720,7 +1185,7 @@ export class ConversationManager {
         (el, isNew) => {
           this.handleObservedElement(el, isNew, config)
         },
-        { parent: sidebarContainer, shadow: config.shadow },
+        { parent: this.pendingInitialSync ? document : sidebarContainer, shadow: config.shadow },
       )
     }
 
@@ -738,13 +1203,6 @@ export class ConversationManager {
     }
 
     if (this.titleWatcher) {
-      // DOMToolkit Watcher doesnt explicitly expose stop on the object returned by watchMultiple?
-      // Actually `watchMultiple` returns `MutationObserver` wrapper usually?
-      // Checking `dom-toolkit.ts`: watchMultiple returns an object with `add` and logic.
-      // It doesn't seem to expose simple `stop`.
-      // But we can just clear references.
-      // Original script called `this.titleWatcher.stop()`.
-      // I'll assume I can implement stop or it exists.
       if (typeof this.titleWatcher.stop === "function") {
         this.titleWatcher.stop()
       }
@@ -753,11 +1211,30 @@ export class ConversationManager {
     this.stopPolling()
   }
 
+  private buildObservedConversation(info: ConversationInfo): Conversation {
+    const now = Date.now()
+    return {
+      id: info.id,
+      siteId: this.siteAdapter.getSiteId(),
+      siteInstanceKey: this.siteInstanceKey,
+      cid: info.cid,
+      cidVersion: info.cid !== undefined ? CONVERSATION_CID_VERSION : undefined,
+      title: info.title,
+      url: info.url,
+      folderId: this.lastUsedFolderId,
+      pinned: info.isPinned || false,
+      createdAt: now,
+      updatedAt: now,
+    }
+  }
+
   private handleObservedElement(el: Element, isNew: boolean, config: ConversationObserverConfig) {
     const tryAdd = (retries = 5) => {
+      if (this.destroyed) return
       const info = config.extractInfo(el)
 
       if (info?.id) {
+        this.schedulePendingInitialSync()
         this.updateConversationFromObservation(info, isNew)
         this.monitorConversationTitle(el as HTMLElement, info.id)
       } else if (retries > 0) {
@@ -768,23 +1245,12 @@ export class ConversationManager {
   }
 
   private updateConversationFromObservation(info: ConversationInfo, isNew: boolean) {
-    const conversations = this.conversations
-    const existing = conversations[info.id]
+    if (this.destroyed || this.syncTask || this.siteAdapter.getCurrentCid() === undefined) return
+    this.pruneSyncReview(new Set([info.id]))
+    const existing = this.conversations[info.id]
 
     if (isNew && !existing) {
-      // 新对话
-      getConversationsStore().addConversation({
-        id: info.id,
-        siteId: this.siteAdapter.getSiteId(),
-        siteInstanceKey: this.siteInstanceKey,
-        cid: info.cid,
-        title: info.title,
-        url: info.url,
-        folderId: this.lastUsedFolderId,
-        pinned: info.isPinned || false,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      })
+      getConversationsStore().addConversation(this.buildObservedConversation(info))
       this.notifyDataChange()
     } else if (existing) {
       // 更新现有对话
@@ -806,8 +1272,12 @@ export class ConversationManager {
         needsUpdate = true
       }
 
-      if (info.cid !== undefined && info.cid !== existing.cid) {
+      if (
+        info.cid !== undefined &&
+        (info.cid !== existing.cid || (existing.cidVersion ?? 0) < CONVERSATION_CID_VERSION)
+      ) {
         updates.cid = info.cid
+        updates.cidVersion = CONVERSATION_CID_VERSION
         needsUpdate = true
       }
 
@@ -831,36 +1301,54 @@ export class ConversationManager {
   private startPolling() {
     if (this.pollInterval) return
     this.pollInterval = setInterval(() => {
-      if (!this.observerConfig) return
+      if (
+        this.destroyed ||
+        this.syncTask ||
+        !this.observerConfig ||
+        this.siteAdapter.getCurrentCid() === undefined
+      ) {
+        return
+      }
+      this.schedulePendingInitialSync()
       const config = this.observerConfig
-      // DOMToolkit.queryAll?
-      // Checking dom-toolkit.ts: query returns Element | Element[]
-      // Use { all: true }
       const elements = DOMToolkit.query(config.selector, {
         all: true,
         shadow: config.shadow,
       }) as Element[]
 
       if (Array.isArray(elements)) {
+        const upserts: Conversation[] = []
+        const updates: Array<{ id: string; updates: Partial<Conversation> }> = []
+        const seenIds = new Set<string>()
+        const newIds = new Set<string>()
+        const snapshot = this.conversations
+
         elements.forEach((el) => {
           const info = config.extractInfo(el)
-          if (!info?.id) return
+          if (!info?.id || seenIds.has(info.id)) return
+          seenIds.add(info.id)
 
-          const existing = this.conversations[info.id]
+          const existing = snapshot[info.id]
           if (!existing) {
-            // 新对话
-            this.updateConversationFromObservation(info, true)
+            newIds.add(info.id)
+            upserts.push(this.buildObservedConversation(info))
             this.monitorConversationTitle(el as HTMLElement, info.id)
-          } else {
-            // 检测标题变更
-            if (info.title && info.title !== existing.title) {
-              getConversationsStore().updateConversation(this.getConversationStorageKey(info.id), {
-                title: info.title,
-              })
-              this.notifyDataChange()
-            }
+          } else if (info.title && info.title !== existing.title) {
+            updates.push({
+              id: this.getConversationStorageKey(info.id),
+              updates: { title: info.title },
+            })
           }
         })
+
+        if (newIds.size > 0) {
+          this.pruneSyncReview(newIds)
+        }
+
+        if (upserts.length > 0 || updates.length > 0) {
+          getConversationsStore().applyConversationChanges({ upserts, updates })
+          this.notifyDataChange()
+        }
       }
     }, 3000)
   }
@@ -884,6 +1372,9 @@ export class ConversationManager {
     }
 
     this.titleWatcher.add(el, () => {
+      if (this.destroyed || this.syncTask || this.siteAdapter.getCurrentCid() === undefined) {
+        return
+      }
       const config = this.observerConfig
       if (!config) return
 
@@ -932,10 +1423,7 @@ export class ConversationManager {
   }
 
   getConversations(folderId?: string) {
-    // 按当前站点和团队过滤
-    const currentCid = this.siteAdapter.getCurrentCid?.() || null
-
-    let result = Object.values(this.conversations).filter((c) => this.matchesCid(c, currentCid))
+    let result = Object.values(this.getAllConversations())
 
     if (folderId) {
       result = result.filter((c) => c.folderId === folderId)
@@ -993,7 +1481,7 @@ export class ConversationManager {
 
   async deleteConversations(ids: string[]): Promise<ConversationBatchDeleteResult> {
     const uniqueIds = Array.from(new Set(ids.filter(Boolean)))
-    if (uniqueIds.length === 0) {
+    if (uniqueIds.length === 0 || this.destroyed) {
       return {
         total: 0,
         localDeletedCount: 0,
@@ -1041,6 +1529,18 @@ export class ConversationManager {
             reason,
           })
         })
+      }
+    }
+
+    if (this.destroyed) {
+      return {
+        total: uniqueIds.length,
+        localDeletedCount: 0,
+        remoteAttemptedCount: 0,
+        remoteSuccessCount: 0,
+        remoteFailedCount: 0,
+        failedIds: uniqueIds,
+        results: [],
       }
     }
 
@@ -1190,6 +1690,7 @@ export class ConversationManager {
         result[id] = conv
       }
     }
+
     return result
   }
 
@@ -1201,25 +1702,24 @@ export class ConversationManager {
     _silent = false,
     options: ConversationSyncOptions = {},
   ): ConversationSyncResult {
-    const sidebarItems = this.siteAdapter.getConversationList()
+    if (this.siteAdapter.getCurrentCid() === undefined) return { newCount: 0, updatedCount: 0 }
+    const sidebarItems = options.items ?? this.siteAdapter.getConversationList()
 
+    this.pruneSyncReview(new Set(sidebarItems?.map((item) => item.id)))
     if (!sidebarItems || sidebarItems.length === 0) {
-      return { newCount: 0, updatedCount: 0, deletedCount: 0 }
+      return { newCount: 0, updatedCount: 0 }
     }
 
     const conversations = this.conversations
     let newCount = 0
     let updatedCount = 0
-    let deletedCount = 0
     const now = Date.now()
     const validFolderIds = new Set(this.folders.map((folder) => folder.id))
     const requestedFolderId = targetFolderId || this.lastUsedFolderId || "inbox"
     const folderId = validFolderIds.has(requestedFolderId) ? requestedFolderId : "inbox"
     const store = getConversationsStore()
-    const sidebarIds = new Set(sidebarItems.map((item) => item.id))
     const upserts: Conversation[] = []
     const updateEntries: Array<{ id: string; updates: Partial<Conversation> }> = []
-    const deleteIds: string[] = []
 
     sidebarItems.forEach((item) => {
       const existing = conversations[item.id]
@@ -1248,8 +1748,12 @@ export class ConversationManager {
           updates.siteInstanceKey = this.siteInstanceKey
           needsUpdate = true
         }
-        if (item.cid && !existing.cid) {
+        if (
+          item.cid &&
+          (item.cid !== existing.cid || (existing.cidVersion ?? 0) < CONVERSATION_CID_VERSION)
+        ) {
           updates.cid = item.cid
+          updates.cidVersion = CONVERSATION_CID_VERSION
           needsUpdate = true
         }
         if (!existing.folderId || !validFolderIds.has(existing.folderId)) {
@@ -1271,6 +1775,7 @@ export class ConversationManager {
           siteId: this.siteAdapter.getSiteId(),
           siteInstanceKey: this.siteInstanceKey,
           cid: item.cid,
+          cidVersion: item.cid !== undefined ? CONVERSATION_CID_VERSION : undefined,
           title: item.title,
           url: item.url,
           folderId: folderId,
@@ -1282,26 +1787,13 @@ export class ConversationManager {
       }
     })
 
-    if (options.syncDeleted) {
-      const currentCid = this.siteAdapter.getCurrentCid?.() || null
-
-      Object.entries(conversations).forEach(([id, conv]) => {
-        if (!this.matchesCid(conv, currentCid)) return
-        if (sidebarIds.has(id)) return
-
-        deleteIds.push(this.getConversationStorageKey(id))
-        deletedCount++
-      })
-    }
-
     store.applyConversationChanges({
       upserts,
       updates: updateEntries,
-      deleteIds,
       lastUsedFolderId: targetFolderId !== null ? folderId : undefined,
     })
 
-    return { newCount, updatedCount, deletedCount }
+    return { newCount, updatedCount }
   }
 
   /**
@@ -1579,14 +2071,15 @@ export class ConversationManager {
   }
 
   private formatSegmentBody(segment: ConversationExportSegment): string {
-    // 分段正文绕过 formatTo* 系列函数，需要在这里补一遍思维链聚合清洗，
+    // 分段正文绕过 formatTo* 系列函数，需要在这里补一遍思维链聚合清洗与标题层级标准化，
     // 保证分段导出与整篇导出共享同一条清洗管道
-    return consolidateThoughtBlocks(
+    const consolidated = consolidateThoughtBlocks(
       this.getSegmentReplyMessages(segment)
         .map((message) => message.content.trim())
         .filter(Boolean)
         .join("\n\n"),
     ).trim()
+    return normalizeMarkdownHeadings(consolidated)
   }
 
   private formatSingleSegmentMarkdown(
@@ -1596,7 +2089,7 @@ export class ConversationManager {
     const lines = [
       formatToMarkdown(this.createSegmentMetadata(draft, segment), []).trimEnd(),
       "",
-      `## ${segment.index}. ${segment.exportTitle}`,
+      `# ${segment.index}. ${segment.exportTitle}`,
     ]
     const body = this.formatSegmentBody(segment)
 
@@ -1614,7 +2107,7 @@ export class ConversationManager {
     const lines = [formatToMarkdown(draft.metadata, []).trimEnd()]
 
     segments.forEach((segment) => {
-      lines.push("", `## ${segment.index}. ${segment.exportTitle}`)
+      lines.push("", `# ${segment.index}. ${segment.exportTitle}`)
       const body = this.formatSegmentBody(segment)
 
       if (body) {
@@ -1673,8 +2166,12 @@ export class ConversationManager {
         needsUpdate = true
       }
 
-      if (cid !== undefined && cid !== existing.cid) {
+      if (
+        currentInfo.cid !== undefined &&
+        (cid !== existing.cid || (existing.cidVersion ?? 0) < CONVERSATION_CID_VERSION)
+      ) {
         updates.cid = cid
+        updates.cidVersion = CONVERSATION_CID_VERSION
         needsUpdate = true
       }
 
@@ -1705,6 +2202,7 @@ export class ConversationManager {
       siteId: this.siteAdapter.getSiteId(),
       siteInstanceKey: this.siteInstanceKey,
       cid,
+      cidVersion: currentInfo.cid !== undefined ? CONVERSATION_CID_VERSION : existing?.cidVersion,
       title,
       url,
       folderId: this.lastUsedFolderId || "inbox",
@@ -1738,10 +2236,14 @@ export class ConversationManager {
     const settings = useSettingsStore.getState().settings
     return {
       conversationId: convId,
-      format,
+      // 图片使用附件打包的采集语义，适配器继续只负责统一消息和资源。
+      format: format === "image" ? "markdown" : format,
       sourceId: options.sourceId,
       includeThoughts: options.includeThoughts ?? settings.export?.includeThoughts ?? true,
-      packaging: options.packaging ?? (settings.export?.packaging === "zip" ? "zip" : "markdown"),
+      packaging:
+        format === "image"
+          ? "zip"
+          : options.packaging ?? (settings.export?.packaging === "zip" ? "zip" : "markdown"),
     }
   }
 
@@ -1884,9 +2386,10 @@ export class ConversationManager {
         exportLifecycleState = await this.siteAdapter.prepareConversationExport(exportContext)
       }
 
-      // 只有 ZIP 模式才收集附件资产；Markdown 模式保持单文件导出路径。
+      // 图片与 ZIP 都需要资源映射；普通 Markdown 保持单文件导出路径。
       notifyProgress("extracting")
-      const shouldPackageAssets = format === "markdown" && exportPackaging === "zip"
+      const shouldPackageAssets =
+        format === "image" || (format === "markdown" && exportPackaging === "zip")
       const exportBundle = shouldPackageAssets
         ? await this.siteAdapter.extractExportBundle(exportContext)
         : null
@@ -1907,7 +2410,7 @@ export class ConversationManager {
       })
 
       // 导出失败时由调用方提示 exportFailed，这里只对成功的结果做完整性提示，避免双重打扰
-      if (result) {
+      if (result && result !== "cancelled") {
         this.reportExportCompleteness(convId, historyPossiblyIncomplete)
       }
       return result
@@ -2071,6 +2574,41 @@ export class ConversationManager {
     }
 
     try {
+      if (mode === "image") {
+        // 只有选择图片时才采集附件，保持原有分段 Markdown 的链接与性能不变。
+        const result = await this.withConversationExportData(
+          draft.conversationId,
+          "image",
+          async ({ messages, exportBundle }) => {
+            const currentSegments = this.createConversationExportSegments(messages)
+            const selected = currentSegments.filter((segment) =>
+              selectedSegmentIds.includes(segment.id),
+            )
+            if (
+              selected.length !== segments.length ||
+              selected.some(
+                (segment, index) =>
+                  segment.exportTitle !== segments[index].exportTitle ||
+                  segment.userMessageCount !== segments[index].userMessageCount ||
+                  segment.assistantMessageCount !== segments[index].assistantMessageCount,
+              )
+            ) {
+              showToast(t("imageExportContentChanged"))
+              return false
+            }
+            this.notifyExportProgress(null)
+            return showImageExportDialog({
+              metadata: draft.metadata,
+              messages: selected.flatMap((segment) => segment.messages),
+              assets: this.normalizeExportAssets(exportBundle),
+              filename: `${draft.filenamePrefix}${draft.safeTitle}${draft.timestampSuffix} - segments`,
+            })
+          },
+          "segment-export",
+        )
+        if (result === null) showToast(t("exportFailed"))
+        return result === true
+      }
       if (mode === "clipboard") {
         const content = this.formatSegmentedMarkdown(draft, segments)
         await navigator.clipboard.writeText(content)
@@ -2144,9 +2682,10 @@ export class ConversationManager {
     convId: string,
     format: ExportFormat,
     options?: ConversationExportOptions,
-  ): Promise<boolean> {
+  ): Promise<boolean | "cancelled"> {
     if (this.getConversationExportRoute(convId) === "api") {
       const outcome = await this.exportConversationViaApi(convId, format, options)
+      if (outcome === "cancelled") return "cancelled"
       if (outcome !== "unavailable") return outcome === "exported"
 
       // 接口无法给出完整内容：公开降级为先打开对话再走 DOM 导出（遮罩会显示"正在打开对话"）
@@ -2165,7 +2704,7 @@ export class ConversationManager {
       options,
     )
 
-    return result === true
+    return result === "cancelled" ? "cancelled" : result === true
   }
 
   /**
@@ -2177,7 +2716,7 @@ export class ConversationManager {
     convId: string,
     format: ExportFormat,
     options?: ConversationExportOptions,
-  ): Promise<"exported" | "failed" | "unavailable"> {
+  ): Promise<"exported" | "failed" | "unavailable" | "cancelled"> {
     const conv = this.getConversation(convId)
     if (!conv) {
       console.error("[ConversationManager] Conversation not found:", convId)
@@ -2208,7 +2747,7 @@ export class ConversationManager {
         notifyProgress,
         sourceUrl: this.resolveConversationSourceUrl(conv),
       })
-      return exported ? "exported" : "failed"
+      return exported === "cancelled" ? "cancelled" : exported ? "exported" : "failed"
     } catch (error) {
       console.error("[ConversationManager] API export failed:", error)
       return "failed"
@@ -2241,7 +2780,7 @@ export class ConversationManager {
       notifyProgress,
       sourceUrl,
     }: ConversationExportData,
-  ): Promise<boolean> {
+  ): Promise<boolean | "cancelled"> {
     const settings = useSettingsStore.getState().settings
 
     // 格式化
@@ -2279,7 +2818,16 @@ export class ConversationManager {
     const safeSiteName = siteName.replace(/[<>:"/\\|?*]/g, "_")
     const filenamePrefix = `${safeSiteName} - `
 
-    if (format === "clipboard") {
+    if (format === "image") {
+      this.notifyExportProgress(null)
+      const exported = await showImageExportDialog({
+        metadata,
+        messages,
+        assets: this.normalizeExportAssets(exportBundle),
+        filename: `${filenamePrefix}${safeTitle}${timestampSuffix}`,
+      })
+      return exported ? true : "cancelled"
+    } else if (format === "clipboard") {
       notifyProgress("copying")
       content = formatToMarkdown(metadata, messages)
       await navigator.clipboard.writeText(content)

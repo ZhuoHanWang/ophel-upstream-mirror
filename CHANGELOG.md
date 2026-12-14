@@ -9,12 +9,101 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [1.3.10][1.3.10] - 2026-12-13
+
+### 🚀 New Features
+
+- **Google AI Mode SitePack** — Added a SitePack for Google Search AI Mode with outlines, top and bottom scrolling, clean conversation export, prompt insertion, and path-scoped custom domain bindings. (#1117)
+
+### ✨ Improvements
+
+- **Prompt Queue removal undo** — Removing a queued prompt or clearing the queue now shows a 5-second countdown undo bar to restore removed prompts in their original order. (#1123)
+
+### 🐛 Bug Fixes
+
+- **ChatGPT New Chat lingering draft** — Fixed an issue where sending a message from a new ChatGPT chat via the send shortcut or prompt actions left the previous prompt in the input box on the next new chat. (#1040, #1118)
+- **ChatGPT conversation export** — Fixed missing earlier messages and incomplete replies when exporting long ChatGPT conversations. (#1125, #1127, @fgyuuang)
+- **ChatGPT long-conversation outline and navigation** — Fixed missing outline entries, jump drift or bounce-back, and highlight mismatches in long ChatGPT conversations so jumping stays locked on the target as replies load. (#1063, #1131)
+- **Prompt queue sending and failure recovery** — Fixed an issue where queued prompts on Gemini and other sites could send out of order, misclick overlay or stop buttons, or stall midway, and failed items now stay visible with retry support. (#1121, #1122, #1124)
+
+---
+
+## [1.3.9][1.3.9] - 2026-12-10
+
+### 🚀 New Features
+
+- **Mi Browser extension support** — Ophel now runs on Mi Browser for phones and tablets with responsive popup layouts, touch-friendly controls, and tab-based permission authorization. (#1108)
+- **ChatGPT Dots support** — Added outline extraction, scroll navigation, inline bookmarks, Page Width, Smart Avoidance, Zen Mode, host theme sync, and conversation export for ChatGPT Dots chat pages. (#1113)
+
+### ✨ Improvements
+
+- **HTML export layout and outline navigation** — Redesigned exported HTML light and dark themes and reading layout, adding a right-side outline, reading width modes, one-click expand or collapse for thinking blocks, and copy buttons for tables and formulas. (#1114)
+- **Search, scroll performance, and touch prompt actions** — Reduced repeated work during long-chat scrolling, conversation search, and Global Search; added a Global Search clear button, quick copy/edit in prompt preview, and touch-friendly prompt card actions. (#1115)
+
+### 🐛 Bug Fixes
+
+- **Grok bookmark and copy button overlap** — Fixed an issue where the inline bookmark icon overlapped the native copy button next to user messages on Grok. (#1106, #1107)
+- **Claude interface update** — Restored Page Width, User Query Width, Smart Avoidance, Zen Mode, host theme sync, and sidebar conversation titles after Claude's interface update. (#1112)
+- **Dialogs, menus, and IME input fixes** — Fixed unresponsive tag checkboxes, the quick toolbox reopening on a second click, IME composition keys closing dialogs, empty export ranges clearing selections, and inverted prompt import button emphasis. (#1115)
+- **Theme contrast and localization fixes** — Fixed unreadable white button text on light-primary themes, inverted About version badges, mislabeled optional permission buttons, and hardcoded or mistranslated strings across locales. (#1115)
+- **Qianwen theme switching** — Fixed an issue where switching themes on Qianwen bounced back to the previous theme, turned the sidebar white-on-white, or failed to sync system and code block themes. (#1116)
+
+---
+
+## [1.3.8][1.3.8] - 2026-12-02
+
+### ✨ Improvements
+
+- **Chat and panel performance** — Reduced repeated page and outline updates during AI replies and stopped background work while the panel is collapsed or Global Search is closed, easing lag in long chats and diagram-heavy pages. (#1094)
+- **Theme switching smoothness** — Shortened theme transitions and paused competing page updates during switching, while applying cross-mode preset changes in one step without stutter or double flashes. (#1095)
+- **Advanced Features Access and Site Pack authorization** — Added a "Strongly Recommended" badge and clearer description to Advanced Features Access, with one-click setup in Site Packs and per-site prompts to avoid repeated site grants and update auto-disabling. (#1096)
+- **Tooltip interactions and positioning** — Tooltips now hide when scrolling lists or opening menus, show only one at a time without lingering on touch taps, open away from neighboring controls, and fix dark popup contrast plus misplaced or redundant hints. (#885, #1097)
+- **ChatGPT outline performance in long chats** — With "Show Word Count" on, refreshing the outline during streaming replies no longer recounts the whole conversation, easing lag in long chats. (#1103)
+
+### 🐛 Bug Fixes
+
+- **Console warning on some sites** — Fixed an "unload is not allowed" permissions policy warning logged on sites that restrict unload handlers. (#1100)
+- **ChatGPT theme switching** — Fixed an issue where switching themes on ChatGPT left reply text unreadable, failed to persist across reloads, or went out of sync with the page. (#1104)
+
+---
+
+## [1.3.7][1.3.7] - 2026-11-28
+
+### 🚀 New Features
+
+- **Image export** — Share conversations as PNG/JPG images with automatic themes, custom watermarks, adjustable content and appearance, preview zoom, and saved export preferences. (#1073, #1078, #1084)
+- **Muse SitePack** — Adds outlines, basic export, prompt insertion, width controls, and Zen Mode to Muse main and side chats, and fixes return anchors when scrolling in reverse. (#1083)
+
+### ✨ Improvements
+
+- **Markdown export and outline heading hierarchy** — Exported and copied Markdown chats and outlines now use top-level headings for turns, place metadata in a quote block, and shift message headings down when needed so outlines stay nested. (#1085, #1087)
+
+### 🐛 Bug Fixes
+
+- **Kimi table copying and Markdown export** — Fixed duplicate table copy buttons, incomplete copied tables, and broken tables and paragraph breaks in exported conversations. (#1079, #1080)
+- **Kimi interface update** — Restored outline jumps, scroll to top/bottom, reading position restore, page width controls, and full Markdown export with thoughts for tool-call answers after Kimi's interface update. (#1089, #1090, #1091)
+
+---
+
+## [1.3.6][1.3.6] - 2026-11-26
+
 ### 🚀 New Features
 
 - **WebDAV automatic backups** — Schedule backups without reading history, keep the latest seven automatic backups per device, and restore manually. (#246, #1062)
 
+### ✨ Improvements
+
+- **Conversation sync and cleanup** — Missing chats remain local for review, selective cleanup, and timed undo, while initial sync shows stoppable progress once chats are found. (#1064, #1067, #1068, #1070)
+- **Conversation navigation** — Built-in sites now switch chats within the page, ChatGPT project and GPT chats retain their original links, and starting a new chat no longer reloads a slowly rendering page. (#1066, #1075)
+
 ### 🐛 Bug Fixes
 
+- **Account and workspace chat isolation** — Chats stay separate across accounts and workspaces, and switching ChatGPT workspaces no longer mixes previously synced personal chats into team history. (#1069, #1071, #1075)
+- **Claude interface update** — Restored full conversation sync, outline jumps, message sending, thought export, and panel avoidance after Claude's interface update. (#1071)
+- **Grok interface redesign** — Fixed the current conversation title missing, Zen Mode failing to hide the sidebar, and the new-chat shortcut reloading the page after Grok's interface update. (#1065)
+- **ChatGLM interface update** — Restored the outline, Smart Avoidance, Clean Mode, and Page Width controls after chatglm.cn's interface redesign. (#1074, #1076)
 - **Gemini notifications and quoting** — Fixed premature or missed reply alerts and false alerts when reopening chats, while respecting foreground notification preferences; quotes now preserve formulas and formatting, avoid long insertion delays and visible navigation codes, and keep selection actions on screen when selecting upward.
 
 ---
@@ -1748,6 +1837,11 @@ This is the first official release of Ophel, providing comprehensive enhancement
 
 ---
 
+[1.3.10]: https://github.com/urzeye/ophel/releases/tag/v1.3.10
+[1.3.9]: https://github.com/urzeye/ophel/releases/tag/v1.3.9
+[1.3.8]: https://github.com/urzeye/ophel/releases/tag/v1.3.8
+[1.3.7]: https://github.com/urzeye/ophel/releases/tag/v1.3.7
+[1.3.6]: https://github.com/urzeye/ophel/releases/tag/v1.3.6
 [1.3.5]: https://github.com/urzeye/ophel/releases/tag/v1.3.5
 [1.3.4]: https://github.com/urzeye/ophel/releases/tag/v1.3.4
 [1.3.3]: https://github.com/urzeye/ophel/releases/tag/v1.3.3

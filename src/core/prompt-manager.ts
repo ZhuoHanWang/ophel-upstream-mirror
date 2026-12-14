@@ -12,7 +12,7 @@ import {
   getQuickQuoteEditorContent,
   rememberQuickQuoteReferencesFromContent,
 } from "~core/quick-quote-marker"
-import { DOMToolkit } from "~utils/dom-toolkit"
+import { DOMToolkit, isHiddenByAncestorStyle, isInsideOphelUi } from "~utils/dom-toolkit"
 import { getEditorText } from "~utils/editor-text"
 import {
   filterPrompts,
@@ -176,30 +176,23 @@ export class PromptManager {
     )
   }
 
+  hasEnabledSubmitButton(): boolean {
+    if (!this.adapter.supportsPromptSubmit()) return false
+    const submitSelectors = this.adapter.getSubmitButtonSelectors()
+    const editor = this.adapter.getTextareaElement() || this.adapter.findTextarea()
+    const submitButton = this.findBestSubmitButton(submitSelectors, editor)
+    return Boolean(submitButton && !this.isElementDisabled(submitButton))
+  }
+
   private isElementDisabled(element: HTMLElement | null): boolean {
     if (!element) return true
-
-    if (element instanceof HTMLButtonElement && element.disabled) return true
-    if (element.hasAttribute("disabled")) return true
-
-    const ariaDisabled = element.getAttribute("aria-disabled")
-    if (ariaDisabled === "true") return true
-
-    return element.getAttribute("data-disabled") === "true"
+    return this.adapter.isSubmitButtonDisabled(element)
   }
 
   private isElementVisible(element: HTMLElement | null): boolean {
     if (!element || !element.isConnected) return false
-    if (element.closest(".gh-main-panel")) return false
-
-    const style = window.getComputedStyle(element)
-    if (
-      style.display === "none" ||
-      style.visibility === "hidden" ||
-      parseFloat(style.opacity || "1") === 0
-    ) {
-      return false
-    }
+    if (isInsideOphelUi(element)) return false
+    if (isHiddenByAncestorStyle(element)) return false
 
     const rect = element.getBoundingClientRect()
     return rect.width > 0 && rect.height > 0
@@ -238,8 +231,8 @@ export class PromptManager {
     editor: HTMLElement | null,
   ): HTMLElement | null {
     const adapterButton = this.adapter.findSubmitButton(editor)
-    if (adapterButton && this.isElementVisible(adapterButton)) {
-      return adapterButton
+    if (adapterButton !== undefined) {
+      return adapterButton && this.isElementVisible(adapterButton) ? adapterButton : null
     }
 
     const candidates = this.collectSubmitButtons(submitSelectors).filter((button) =>
@@ -260,19 +253,23 @@ export class PromptManager {
       }
     }
 
+    // 非 <form> 场景以距输入框最近为准，不因最近按钮暂 disabled 就跨距离抢选远处其他按钮；
+    // 仅在与最小距离基本一致（<= 1px，同槽位候选）时优先已启用按钮，其余交由 waitForEnabledSubmitButton 等待。
     const editorRect = editor.getBoundingClientRect()
-    let bestButton = candidates[0]
-    let bestDistance = Number.POSITIVE_INFINITY
-
-    for (const button of candidates) {
-      const distance = this.getRectDistance(editorRect, button.getBoundingClientRect())
-      if (distance < bestDistance) {
-        bestDistance = distance
-        bestButton = button
+    const scored = candidates.map((button) => ({
+      button,
+      distance: this.getRectDistance(editorRect, button.getBoundingClientRect()),
+      disabled: this.isElementDisabled(button),
+    }))
+    let minDistance = Number.POSITIVE_INFINITY
+    for (const entry of scored) {
+      if (entry.distance < minDistance) {
+        minDistance = entry.distance
       }
     }
-
-    return bestButton
+    const nearest = scored.filter((entry) => entry.distance <= minDistance + 1)
+    const enabledNearest = nearest.find((entry) => !entry.disabled)
+    return (enabledNearest ?? nearest[0]).button
   }
 
   private async waitForEnabledSubmitButton(
@@ -426,17 +423,23 @@ export class PromptManager {
     return this.dispatchSubmitByKeyboard(editor)
   }
 
-  submitCurrentInputImmediately(submitShortcut?: "enter" | "ctrlEnter"): boolean {
+  submitCurrentInputImmediately(
+    submitShortcut?: "enter" | "ctrlEnter",
+    targetEditor?: HTMLElement | null,
+  ): boolean {
     if (!this.adapter.supportsPromptSubmit()) return false
 
     this.syncAiStudioSubmitShortcut(submitShortcut ?? "enter")
 
     const submitSelectors = this.adapter.getSubmitButtonSelectors()
-    const editor = this.adapter.getTextareaElement() || this.adapter.findTextarea()
+    const editor =
+      targetEditor && targetEditor.isConnected
+        ? targetEditor
+        : this.adapter.getTextareaElement() || this.adapter.findTextarea()
     const submitButton = this.findBestSubmitButton(submitSelectors, editor)
 
     if (submitButton && !this.isElementDisabled(submitButton)) {
-      submitButton.click()
+      this.adapter.clickSubmitButton(submitButton)
       return true
     }
 
@@ -444,6 +447,7 @@ export class PromptManager {
       .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
       .trim()
     if (!editor || !currentContent) return false
+    if (this.adapter.isGenerating?.()) return false
 
     return this.dispatchNativeSubmitByKeyboard(editor)
   }
@@ -494,8 +498,9 @@ export class PromptManager {
 
       let submitButton = initialButton
       if (initialButtonWasDisabled) {
-        // 如果按钮完全不存在（null），使用更长超时等待 UI 切换（如语音→发送）
-        const waitTimeout = initialButton === null ? 2000 : 500
+        // 如果按钮完全不存在（null），使用更长超时等待 UI 切换（如语音→发送）；
+        // 按钮已存在但暂不可用时，为长对话下框架异步启用发送按钮留出充足窗口
+        const waitTimeout = initialButton === null ? 2000 : 1200
         const enabledButton = await this.waitForEnabledSubmitButton(
           submitSelectors,
           editor,
@@ -509,7 +514,7 @@ export class PromptManager {
       }
 
       if (submitButton && !this.isElementDisabled(submitButton)) {
-        submitButton.click()
+        this.adapter.clickSubmitButton(submitButton)
         clickedButton = submitButton
         triggered = true
       }
@@ -517,6 +522,7 @@ export class PromptManager {
 
     if (!triggered) {
       if (!trimmedContent) return false
+      if (this.adapter.isGenerating?.()) return false
 
       const activeEditor =
         editor || this.adapter.getTextareaElement() || this.adapter.findTextarea()

@@ -284,7 +284,7 @@ const ClaudeSettings: React.FC<ClaudeSettingsProps> = ({ siteId }) => {
         sessionKey: result.sessionKey!,
       })
     } catch (error) {
-      showToast(t("claudeKeyCopyFailed") + ": " + (error as Error).message, TOAST_DURATION.LONG)
+      showToast(t("operationFailed") + ": " + (error as Error).message, TOAST_DURATION.LONG)
     }
   }
 
@@ -552,7 +552,8 @@ const ClaudeSettings: React.FC<ClaudeSettingsProps> = ({ siteId }) => {
                           : !isClaudeSite
                             ? t("claudeNotOnSiteHint")
                             : t("claudeKeyUse")
-                      }>
+                      }
+                      disabled={isClaudeSite && !isCurrent}>
                       <button
                         type="button"
                         className="settings-btn settings-btn-secondary settings-btn-sm"

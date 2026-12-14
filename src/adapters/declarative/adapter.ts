@@ -21,11 +21,17 @@ import {
   findScrollableAncestor,
   scrollElementInContainer,
 } from "~core/outline/dom-outline"
+import { isHiddenByAncestorStyle, isInsideOphelUi } from "~utils/dom-toolkit"
 import { getEditorText, SLATE_PLACEHOLDER_SELECTOR } from "~utils/editor-text"
+import { htmlToMarkdown } from "~utils/exporter"
 import { getCurrentLang, t } from "~utils/i18n"
 
 import { resolveSitePackName } from "./localization"
-import { siteMatchPatternMatchesUrl, siteMatchPatternOrigin } from "./match-pattern"
+import {
+  siteMatchPatternMatchesPathAndSearch,
+  siteMatchPatternMatchesUrl,
+  siteMatchPatternOrigin,
+} from "./match-pattern"
 import type {
   SitePackManifest,
   SitePackThemeSyncConfig,
@@ -245,6 +251,41 @@ const cloneNetworkMonitorConfig = (config: NetworkMonitorConfig): NetworkMonitor
     : {}),
 })
 
+const ARIA_HEADING_SELECTOR = '[role="heading"][aria-level]'
+
+const getHeadingLevel = (element: Element): number | null => {
+  const tagMatch = /^h([1-6])$/i.exec(element.tagName)
+  if (tagMatch) return Number.parseInt(tagMatch[1], 10)
+
+  if (element.getAttribute("role") === "heading") {
+    const rawLevel = element.getAttribute("aria-level")?.trim() ?? ""
+    if (/^[1-6]$/.test(rawLevel)) {
+      return Number.parseInt(rawLevel, 10)
+    }
+  }
+
+  return null
+}
+
+/** 提取标题文本时跳过内嵌按钮与装饰 SVG（如行内引用图标按钮）。 */
+const extractHeadingText = (element: Element): string => {
+  const parts: string[] = []
+  const visit = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (node.textContent) parts.push(node.textContent)
+      return
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return
+    const tag = (node as Element).tagName.toUpperCase()
+    if (tag === "BUTTON" || tag === "SVG" || tag === "STYLE" || tag === "SCRIPT") return
+    for (const child of Array.from(node.childNodes)) {
+      visit(child)
+    }
+  }
+  visit(element)
+  return parts.join("").replace(/\s+/g, " ").trim()
+}
+
 const normalizeElementText = (element: Element | null): string | null => {
   const text = element?.textContent?.replace(/\s+/g, " ").trim()
   return text || null
@@ -317,7 +358,13 @@ export class DeclarativeAdapter extends SiteAdapter {
 
   match(): boolean {
     const url = new URL(window.location.href)
-    if (this.explicitOrigin !== undefined) return url.origin === this.explicitOrigin
+    if (this.explicitOrigin !== undefined) {
+      if (url.origin !== this.explicitOrigin) return false
+      if (this.manifest.matches.length === 0) return true
+      return this.manifest.matches.some((pattern) =>
+        siteMatchPatternMatchesPathAndSearch(url, pattern),
+      )
+    }
     return this.manifest.matches.some((pattern) => siteMatchPatternMatchesUrl(url, pattern))
   }
 
@@ -406,27 +453,21 @@ export class DeclarativeAdapter extends SiteAdapter {
     }
   }
 
-  private isSubmitButtonDisabled(element: HTMLElement): boolean {
-    const disableableElement = element as HTMLElement & { disabled?: boolean }
-    return (
-      disableableElement.disabled === true ||
-      element.hasAttribute("disabled") ||
-      element.getAttribute("aria-disabled") === "true" ||
-      element.getAttribute("data-disabled") === "true"
-    )
-  }
-
   private isConfiguredElementVisible(element: Element): boolean {
     if (!element.isConnected) return false
-    if (element.closest(".gh-main-panel, .gh-queue-panel")) return false
+    if (isInsideOphelUi(element)) return false
 
-    const style = window.getComputedStyle(element)
-    if (
-      style.display === "none" ||
-      style.visibility === "hidden" ||
-      Number.parseFloat(style.opacity || "1") === 0
-    ) {
-      return false
+    if (element instanceof HTMLElement) {
+      if (isHiddenByAncestorStyle(element)) return false
+    } else {
+      const style = window.getComputedStyle(element)
+      if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        Number.parseFloat(style.opacity || "1") === 0
+      ) {
+        return false
+      }
     }
 
     const rect = element.getBoundingClientRect()
@@ -759,6 +800,7 @@ export class DeclarativeAdapter extends SiteAdapter {
 
     const normalizedMaxLevel = Math.min(Math.max(Math.floor(maxLevel), 1), 6)
     const selectors = Array.from({ length: normalizedMaxLevel }, (_, index) => `h${index + 1}`)
+    selectors.push(ARIA_HEADING_SELECTOR)
     const userQuerySelector = this.manifest.selectors.userQuery
     if (userQuerySelector) selectors.push(userQuerySelector)
 
@@ -776,9 +818,10 @@ export class DeclarativeAdapter extends SiteAdapter {
           }
         }
 
-        const level = Number.parseInt(element.tagName.slice(1), 10)
-        const text = element.textContent?.trim() || ""
-        if (Number.isNaN(level) || !text) return null
+        const level = getHeadingLevel(element)
+        if (level === null || level > normalizedMaxLevel) return null
+        const text = extractHeadingText(element)
+        if (!text) return null
 
         return { element, level, text, isUserQuery: false }
       })
@@ -926,6 +969,30 @@ export class DeclarativeAdapter extends SiteAdapter {
     }
 
     return this.getScrollContainer()
+  }
+
+  override findElementByHeading(level: number, text: string): Element | null {
+    const normalizedText = text.replace(/\s+/g, " ").trim()
+    if (!normalizedText || level < 1 || level > 6) return null
+
+    const container = this.manifest.selectors.responseContainer
+      ? this.findElementBySelectors([this.manifest.selectors.responseContainer])
+      : null
+    const scope: ParentNode = container ?? document
+    const userQuerySelector = this.manifest.selectors.userQuery
+    const candidates = Array.from(scope.querySelectorAll(`h${level}, ${ARIA_HEADING_SELECTOR}`))
+
+    for (const candidate of candidates) {
+      if (container && isInsideOphelContainer(candidate, container)) continue
+      if (this.isInsideOutlineExclude(candidate)) continue
+      if (userQuerySelector && candidate.matches(userQuerySelector)) continue
+      if (getHeadingLevel(candidate) !== level) continue
+      if (extractHeadingText(candidate) === normalizedText) {
+        return candidate
+      }
+    }
+
+    return super.findElementByHeading(level, text)
   }
 
   async resolveOutlineTarget(
@@ -1167,6 +1234,28 @@ export class DeclarativeAdapter extends SiteAdapter {
     return url.href
   }
 
+  /**
+   * SitePack 的路由是否响应 popstate 未经逐站实测，不走基类的 SPA 优先路径；
+   * 保留点击站点原生"新对话"按钮，点击后导航未生效再回退 newTabPath 整页跳转。
+   */
+  override startNewConversation(): boolean {
+    const beforeState = this.captureConversationNavigationState()
+    const trigger = this.findVisibleElementBySelectors(this.manifest.selectors.newChatButton ?? [])
+    if (trigger) {
+      this.simulateClick(trigger)
+
+      window.setTimeout(() => {
+        if (!this.hasConversationNavigationChanged(beforeState)) {
+          this.navigateToNewConversationUrl()
+        }
+      }, 150)
+
+      return true
+    }
+
+    return this.navigateToNewConversationUrl()
+  }
+
   getSubmitButtonSelectors(): string[] {
     return [...(this.manifest.selectors.submitButton ?? [])]
   }
@@ -1224,10 +1313,6 @@ export class DeclarativeAdapter extends SiteAdapter {
     setTimeout(attempt, 320)
   }
 
-  getNewChatButtonSelectors(): string[] {
-    return [...(this.manifest.selectors.newChatButton ?? [])]
-  }
-
   getStopButtonSelectors(): string[] {
     return [...(this.manifest.selectors.stopButton ?? [])]
   }
@@ -1264,7 +1349,29 @@ export class DeclarativeAdapter extends SiteAdapter {
   }
 
   getExportConfig(): ExportConfig | null {
-    return this.manifest.export ? { ...this.manifest.export } : null
+    if (!this.manifest.export) return null
+    return {
+      ...this.manifest.export,
+      ...(this.manifest.export.excludeSelectors
+        ? { excludeSelectors: [...this.manifest.export.excludeSelectors] }
+        : {}),
+    }
+  }
+
+  override extractAssistantResponseText(element: Element): string {
+    const excludeSelectors = this.manifest.export?.excludeSelectors
+    if (!excludeSelectors || excludeSelectors.length === 0) {
+      return htmlToMarkdown(element).trim() || super.extractAssistantResponseText(element)
+    }
+
+    const clone = element.cloneNode(true) as Element
+    for (const selector of excludeSelectors) {
+      for (const excluded of Array.from(clone.querySelectorAll(selector))) {
+        excluded.remove()
+      }
+    }
+
+    return htmlToMarkdown(clone).trim() || super.extractAssistantResponseText(clone)
   }
 
   isExportReversed(): boolean {
@@ -1335,6 +1442,12 @@ export class DeclarativeAdapter extends SiteAdapter {
   /** 声明 themeSync 时，toggleTheme 支持 "system" 语义（含 cookie 删除）。 */
   acceptsSystemThemePreference(): boolean {
     return Boolean(this.manifest.themeSync)
+  }
+
+  getHostThemeCookieName(): string | null {
+    return this.manifest.themeSync?.storageType === "cookie"
+      ? this.manifest.themeSync.storageKey
+      : null
   }
 
   /**

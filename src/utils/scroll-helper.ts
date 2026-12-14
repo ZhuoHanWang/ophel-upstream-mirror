@@ -94,6 +94,7 @@ export async function smartScrollToTop(
     const previousScrollTop = container.scrollTop
     const scrollHeight = container.scrollHeight
 
+    adapter?.prepareProgrammaticScroll(container)
     // 站点级去顶部准备（如豆包：补合成 wheel 解除吸底，避免跳顶后被拉回）
     await adapter?.prepareScrollToTop(container)
 
@@ -143,6 +144,7 @@ export async function smartScrollToBottom(
   if (container && container.scrollHeight > container.clientHeight) {
     const previousScrollTop = container.scrollTop
 
+    adapter?.prepareProgrammaticScroll(container)
     container.scrollTo({
       top: getBottomScrollPosition(container),
       behavior: "instant",
@@ -189,6 +191,7 @@ export async function smartScrollTo(
   const container = adapter?.getScrollContainer()
 
   if (container && container.scrollHeight > container.clientHeight) {
+    adapter?.prepareProgrammaticScroll(container)
     container.scrollTo({ top: position, behavior: "instant", ...{ __bypassLock: true } } as any)
     if (options.preservePositionLock) {
       syncPositionLock(container.scrollTop)
@@ -227,21 +230,32 @@ export async function getScrollInfo(adapter: SiteAdapter | null): Promise<{
   scrollTop: number
   scrollHeight: number
   clientHeight: number
+  atTop: boolean
+  atBottom: boolean
 }> {
   const container = adapter?.getScrollContainer()
 
   if (container && container.scrollHeight > container.clientHeight) {
-    return {
-      scrollTop: container.scrollTop,
-      scrollHeight: container.scrollHeight,
-      clientHeight: container.clientHeight,
-    }
+    return captureScrollInfo(container)
   }
 
   // 最终回退
+  return captureScrollInfo(document.documentElement)
+}
+
+function captureScrollInfo(container: HTMLElement) {
+  const scrollTop = container.scrollTop
+  const scrollHeight = container.scrollHeight
+  const clientHeight = container.clientHeight
+  const maxScroll = Math.max(0, scrollHeight - clientHeight)
+  // 位置与边界取自同一实际容器、同一时刻，避免异步加载后重新测量或误用整页回退前的容器。
+  const distanceFromTop = isColumnReverseContainer(container) ? maxScroll + scrollTop : scrollTop
+
   return {
-    scrollTop: document.documentElement.scrollTop,
-    scrollHeight: document.documentElement.scrollHeight,
-    clientHeight: document.documentElement.clientHeight,
+    scrollTop,
+    scrollHeight,
+    clientHeight,
+    atTop: distanceFromTop < 4,
+    atBottom: clientHeight > 0 && maxScroll - distanceFromTop < 4,
   }
 }

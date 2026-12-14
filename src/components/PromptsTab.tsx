@@ -503,7 +503,7 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
   height: 22px;
   border-radius: 6px;
   background: var(--gh-primary, #4285f4);
-  color: #ffffff;
+  color: var(--gh-text-on-primary, #ffffff);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -848,7 +848,7 @@ button.gh-chain-variable-chip:focus-visible {
   height: 22px;
   border-radius: 6px;
   background: var(--gh-primary, #4285f4);
-  color: #ffffff;
+  color: var(--gh-text-on-primary, #ffffff);
   font-size: 11px;
   font-weight: 700;
   display: inline-flex;
@@ -2220,7 +2220,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     }
 
     const handleEscapeForPromptDialogs = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") {
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) {
         return
       }
 
@@ -2526,7 +2526,10 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
                       <span className="gh-chain-hidden-badge">{t("chainHiddenBadge")}</span>
                     )}
                   </div>
-                  <Tooltip content={summaryText} showOnlyWhenTruncated>
+                  <Tooltip
+                    content={summaryText}
+                    showOnlyWhenTruncated
+                    triggerStyle={{ display: "block", minWidth: 0 }}>
                     <div className="gh-chain-flow">
                       <span className="gh-chain-meta-badge">
                         {t("chainStepCount", { count: String(chain.steps.length) })}
@@ -3056,6 +3059,11 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       prompt={previewModal.prompt}
       previewRef={modalPreviewRef}
       onClose={closePreviewModal}
+      onCopy={(previewPrompt, e) => handleCopy(previewPrompt.content, e)}
+      onEdit={(previewPrompt) => {
+        closePreviewModal()
+        openEditModal(previewPrompt)
+      }}
       currentPlatformId={currentPlatform?.id}
     />
   )
@@ -3136,7 +3144,9 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
           </div>
           {activeLibraryView === "prompts" && (
             <div className="gh-panel-menu-anchor">
-              <Tooltip content={t("promptImport") + " / " + t("promptExport")}>
+              <Tooltip
+                content={t("promptImport") + " / " + t("promptExport")}
+                disabled={importExportMenuOpen}>
                 <button
                   type="button"
                   ref={importExportButtonRef}
@@ -3243,7 +3253,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
             }}>
             {/* 平台筛选（当前平台默认；自定义筛选显示角标计数） */}
             <div style={{ position: "relative", display: "inline-flex" }}>
-              <Tooltip content={platformFilterAccessibleLabel}>
+              <Tooltip content={platformFilterAccessibleLabel} disabled={platformFilterOpen}>
                 <button
                   type="button"
                   ref={platformFilterButtonRef}
@@ -3585,65 +3595,74 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
                 </div>
 
                 {/* 悬浮操作按钮 */}
-                <div
-                  className="prompt-item-actions"
-                  style={{ position: "absolute", top: "8px", right: "8px", gap: "2px" }}>
-                  {/* ⭐ 置顶按钮 */}
-                  <Tooltip content={p.pinned ? t("promptUnpin") : t("promptPin")}>
-                    <button
-                      onClick={(e) => handleTogglePin(p.id, e)}
-                      className={`prompt-action-btn${p.pinned ? " active" : ""}`}>
-                      <PinIcon size={16} filled={p.pinned} />
-                    </button>
-                  </Tooltip>
-                  {/* ⭐ 预览按钮 */}
-                  <Tooltip content={t("promptMarkdownPreview")}>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        e.preventDefault()
-                        setPreviewModal({ show: true, prompt: p })
-                      }}
-                      className="prompt-action-btn">
-                      <EyeIcon size={16} />
-                    </button>
-                  </Tooltip>
-                  <Tooltip content={t("copy")}>
-                    <button onClick={(e) => handleCopy(p.content, e)} className="prompt-action-btn">
-                      <CopyIcon size={16} />
-                    </button>
-                  </Tooltip>
-                  <Tooltip content={t("more")}>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        e.preventDefault()
-                        setPromptActionMenu({ prompt: p, anchorEl: e.currentTarget })
-                      }}
-                      className="prompt-action-btn"
-                      aria-label={t("more")}>
-                      <MoreHorizontalIcon size={16} />
-                    </button>
-                  </Tooltip>
-                  <Tooltip content={t("edit")}>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        e.preventDefault()
-                        openEditModal(p)
-                      }}
-                      className="prompt-action-btn">
-                      <EditIcon size={16} />
-                    </button>
-                  </Tooltip>
-                  <Tooltip content={t("delete")}>
-                    <button
-                      onClick={(e) => handleDelete(p.id, e)}
-                      className="prompt-action-btn danger">
-                      <DeleteIcon size={16} />
-                    </button>
-                  </Tooltip>
-                </div>
+                {(() => {
+                  const isPromptMenuOpen = promptActionMenu?.prompt.id === p.id
+                  return (
+                    <div
+                      className="prompt-item-actions"
+                      style={{ position: "absolute", top: "8px", right: "8px", gap: "2px" }}>
+                      {/* ⭐ 置顶按钮 */}
+                      <Tooltip
+                        content={p.pinned ? t("promptUnpin") : t("promptPin")}
+                        disabled={isPromptMenuOpen}>
+                        <button
+                          onClick={(e) => handleTogglePin(p.id, e)}
+                          className={`prompt-action-btn${p.pinned ? " active" : ""}`}>
+                          <PinIcon size={16} filled={p.pinned} />
+                        </button>
+                      </Tooltip>
+                      {/* ⭐ 预览按钮 */}
+                      <Tooltip content={t("promptMarkdownPreview")} disabled={isPromptMenuOpen}>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            e.preventDefault()
+                            setPreviewModal({ show: true, prompt: p })
+                          }}
+                          className="prompt-action-btn">
+                          <EyeIcon size={16} />
+                        </button>
+                      </Tooltip>
+                      <Tooltip content={t("copy")} disabled={isPromptMenuOpen}>
+                        <button
+                          onClick={(e) => handleCopy(p.content, e)}
+                          className="prompt-action-btn">
+                          <CopyIcon size={16} />
+                        </button>
+                      </Tooltip>
+                      <Tooltip content={t("more")} disabled={isPromptMenuOpen}>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            e.preventDefault()
+                            setPromptActionMenu({ prompt: p, anchorEl: e.currentTarget })
+                          }}
+                          className="prompt-action-btn"
+                          aria-label={t("more")}>
+                          <MoreHorizontalIcon size={16} />
+                        </button>
+                      </Tooltip>
+                      <Tooltip content={t("edit")} disabled={isPromptMenuOpen}>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            e.preventDefault()
+                            openEditModal(p)
+                          }}
+                          className="prompt-action-btn">
+                          <EditIcon size={16} />
+                        </button>
+                      </Tooltip>
+                      <Tooltip content={t("delete")} disabled={isPromptMenuOpen}>
+                        <button
+                          onClick={(e) => handleDelete(p.id, e)}
+                          className="prompt-action-btn danger">
+                          <DeleteIcon size={16} />
+                        </button>
+                      </Tooltip>
+                    </div>
+                  )
+                })()}
               </div>
             )
           })
@@ -3681,6 +3700,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
         <ConfirmDialog
           title={confirmState.title}
           message={confirmState.message}
+          confirmText={t("delete")}
           danger
           closeOnOverlayClick={false}
           onConfirm={() => {

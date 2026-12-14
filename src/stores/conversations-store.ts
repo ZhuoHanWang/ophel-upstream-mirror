@@ -29,6 +29,7 @@ interface ConversationBatchChanges {
 interface PersistedConversationsState {
   conversations?: Record<string, unknown>
   lastUsedFolderId?: unknown
+  initialSyncStates?: Record<string, "pending" | "complete">
 }
 
 export interface ConversationsMigrationResult {
@@ -40,6 +41,7 @@ interface ConversationsState {
   // 状态
   conversations: Record<string, Conversation>
   lastUsedFolderId: string
+  initialSyncStates: Record<string, "pending" | "complete">
   _hasHydrated: boolean
 
   // Actions
@@ -56,6 +58,7 @@ interface ConversationsState {
   removeTagFromAll: (tagId: string) => void
   moveConversationsToInbox: (folderId: string) => void
   setLastUsedFolderId: (folderId: string) => void
+  setInitialSyncState: (key: string, state: "pending" | "complete" | null) => void
   setHasHydrated: (state: boolean) => void
 }
 
@@ -141,10 +144,25 @@ export const migrateConversationsStorageState = (
   }
 }
 
+// 按 store conversations 引用缓存站点过滤视图，避免 getter 每次访问都遍历全站会话重建对象
+const siteConversationsViewCache = new WeakMap<
+  Record<string, Conversation>,
+  Map<string, Record<string, Conversation>>
+>()
+
 export const getConversationsForSiteInstance = (
   conversations: Record<string, Conversation>,
   siteInstanceKey: string,
 ): Record<string, Conversation> => {
+  let siteMap = siteConversationsViewCache.get(conversations)
+  if (!siteMap) {
+    siteMap = new Map()
+    siteConversationsViewCache.set(conversations, siteMap)
+  }
+
+  const cached = siteMap.get(siteInstanceKey)
+  if (cached) return cached
+
   const result: Record<string, Conversation> = {}
 
   Object.values(conversations).forEach((conversation) => {
@@ -156,6 +174,7 @@ export const getConversationsForSiteInstance = (
     }
   })
 
+  siteMap.set(siteInstanceKey, result)
   return result
 }
 
@@ -166,6 +185,7 @@ export const useConversationsStore = create<ConversationsState>()(
       {
         conversations: {},
         lastUsedFolderId: "inbox",
+        initialSyncStates: {},
         _hasHydrated: false,
 
         addConversation: (conv) =>
@@ -356,6 +376,15 @@ export const useConversationsStore = create<ConversationsState>()(
 
         setLastUsedFolderId: (folderId) => set({ lastUsedFolderId: folderId }),
 
+        setInitialSyncState: (key, syncState) =>
+          set((state) => {
+            if (syncState === null) {
+              const { [key]: _, ...initialSyncStates } = state.initialSyncStates
+              return { initialSyncStates }
+            }
+            return { initialSyncStates: { ...state.initialSyncStates, [key]: syncState } }
+          }),
+
         setHasHydrated: (state) => set({ _hasHydrated: state }),
       }
     ),
@@ -377,6 +406,7 @@ export const useConversationsStore = create<ConversationsState>()(
       partialize: (state) => ({
         conversations: state.conversations,
         lastUsedFolderId: state.lastUsedFolderId,
+        initialSyncStates: state.initialSyncStates,
       }),
       onRehydrateStorage: () => () => {
         _completeHydration?.()

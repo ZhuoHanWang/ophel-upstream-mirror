@@ -25,10 +25,14 @@
 export const CHATGPT_CM_BATCH_MOUNT_TOGGLE_MESSAGE = "OPHEL_CHATGPT_CM_BATCH_MOUNT_TOGGLE"
 
 const INIT_FLAG = "__ophelChatGptCmBatchMount"
+/** 跨世界同步当前暂扣 CodeMirror 队列长度（供扩展 ISOLATED world 的导航稳定器读取） */
+export const CHATGPT_CM_BATCH_MOUNT_QUEUED_DATASET_KEY = "ophelChatgptCmQueued"
 /** 已知的同类 userscript 拦截补丁标志，存在时让位避免双重劫持 */
 const EXTERNAL_PATCH_FLAG = "__CHATGPT_CM_PERF_FIX__"
 /** 累计多少个"未经拦截直接进入文档的编辑器根"后判定指纹疑似过期并提示 */
 const LEAK_WARN_THRESHOLD = 5
+/** 指纹过期自检的最长观察窗口（毫秒），超时后主动卸载调试监听，避免长期挂载 body 子树 Observer */
+const LEAK_WATCH_TIMEOUT_MS = 30_000
 
 interface PendingMount {
   parent: Node
@@ -63,6 +67,9 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
   let enabled = true
   let flushing = false
   let flushTimer: number | null = null
+  let leakObserver: MutationObserver | null = null
+  let bootObserver: MutationObserver | null = null
+  let leakWatchTimer: number | null = null
   const queue: PendingMount[] = []
   const queuedChildren = new WeakSet<Element>()
   const handledChildren = new WeakSet<Element>()
@@ -74,6 +81,16 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
     batches: 0,
     leaked: 0,
     stale: false,
+  }
+
+  const syncQueuedDataset = () => {
+    const root = pageDocument.documentElement
+    if (!root) return
+    if (queue.length > 0) {
+      root.dataset[CHATGPT_CM_BATCH_MOUNT_QUEUED_DATASET_KEY] = String(queue.length)
+    } else {
+      delete root.dataset[CHATGPT_CM_BATCH_MOUNT_QUEUED_DATASET_KEY]
+    }
   }
 
   pageWindow[INIT_FLAG] = {
@@ -128,6 +145,7 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
       }
     } finally {
       flushing = false
+      syncQueuedDataset()
     }
     stats.batches += 1
   }
@@ -137,6 +155,21 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
     flushTimer = pageWindow.setTimeout(flushQueue, 0)
   }
 
+  const stopLeakWatch = () => {
+    if (leakObserver) {
+      leakObserver.disconnect()
+      leakObserver = null
+    }
+    if (bootObserver) {
+      bootObserver.disconnect()
+      bootObserver = null
+    }
+    if (leakWatchTimer !== null) {
+      pageWindow.clearTimeout(leakWatchTimer)
+      leakWatchTimer = null
+    }
+  }
+
   const patchedAppendChild = function (this: Node, child: Node): Node {
     if (isUninitializedEditorRoot(this, child)) {
       const el = child as Element
@@ -144,7 +177,10 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
         queuedChildren.add(el)
         handledChildren.add(el)
         queue.push({ parent: this, child: el })
+        syncQueuedDataset()
         stats.intercepted += 1
+        // 首次成功拦截即可证明指纹依然有效，立即卸载调试用 body 监听
+        stopLeakWatch()
       }
       scheduleFlush()
       return child
@@ -164,8 +200,13 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
   }
 
   // 指纹过期探测：观察到足够多的编辑器根未经拦截直接进入文档时提示一次。
-  // 不打补丁的功能（拦截失配天然透传），仅用于排查 ChatGPT 前端改版。
+  // 不打补丁的功能（拦截失配天然透传），仅用于排查 ChatGPT 前端改版；
+  // 一旦拦截成功、已告警、超时或开关关闭即刻断开，不常驻监听 document.body。
   const startLeakWatch = () => {
+    if (!enabled || stats.stale || stats.intercepted > 0 || leakObserver || !pageDocument.body) {
+      return
+    }
+
     const looksLikeEditorRoot = (el: Element): boolean => {
       if (el.classList.contains("cm-editor")) return true
       const announced = el.firstElementChild
@@ -178,7 +219,11 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
     }
 
     const movedNodes = new WeakSet<Element>()
-    new pageWindow.MutationObserver((mutations) => {
+    leakObserver = new pageWindow.MutationObserver((mutations) => {
+      if (!enabled || stats.stale || stats.intercepted > 0) {
+        stopLeakWatch()
+        return
+      }
       for (const mutation of mutations) {
         mutation.removedNodes.forEach((node) => {
           if (node.nodeType === 1 && looksLikeEditorRoot(node as Element)) {
@@ -199,23 +244,37 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
             console.warn(
               "[Ophel] ChatGPT code block batch mount: editor structure no longer matches, patch is pass-through now.",
             )
+            stopLeakWatch()
           }
         })
       }
-    }).observe(pageDocument.body, { childList: true, subtree: true })
+    })
+    leakObserver.observe(pageDocument.body, { childList: true, subtree: true })
+    leakWatchTimer = pageWindow.setTimeout(stopLeakWatch, LEAK_WATCH_TIMEOUT_MS)
   }
 
-  if (pageDocument.body) {
-    startLeakWatch()
-  } else {
-    const bootObserver = new pageWindow.MutationObserver(() => {
+  const ensureLeakWatch = () => {
+    if (!enabled || stats.stale || stats.intercepted > 0) return
+
+    if (pageDocument.body) {
+      startLeakWatch()
+      return
+    }
+
+    if (bootObserver || !pageDocument.documentElement) return
+    bootObserver = new pageWindow.MutationObserver(() => {
       if (pageDocument.body) {
-        bootObserver.disconnect()
+        if (bootObserver) {
+          bootObserver.disconnect()
+          bootObserver = null
+        }
         startLeakWatch()
       }
     })
-    bootObserver.observe(pageDocument.documentElement, { childList: true, subtree: true })
+    bootObserver.observe(pageDocument.documentElement, { childList: true, subtree: false })
   }
+
+  ensureLeakWatch()
 
   pageWindow.addEventListener("message", (event) => {
     const data = event.data
@@ -224,6 +283,11 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
     const next = Boolean(data.enabled)
     if (next === enabled) return
     enabled = next
-    if (!enabled) flushQueue()
+    if (!enabled) {
+      flushQueue()
+      stopLeakWatch()
+    } else {
+      ensureLeakWatch()
+    }
   })
 }

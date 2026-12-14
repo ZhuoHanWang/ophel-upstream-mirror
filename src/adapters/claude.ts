@@ -15,6 +15,7 @@ import {
   type ClaudeHistoryExportMessage,
   type ClaudeHistoryExportUserFile,
 } from "./claude-history-export"
+import { isInsideOphelUi } from "~utils/dom-toolkit"
 import {
   createMarkdownDocumentAssetLink,
   addImageExportAsset,
@@ -31,6 +32,8 @@ import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/ex
 import { t } from "~utils/i18n"
 import { renderMarkdown } from "~utils/markdown"
 import { EVENT_OUTLINE_DATA_UPDATED } from "~utils/messaging"
+import { subscribeNetworkResponses } from "~utils/network-response-capture"
+import { waitForConversationLoad } from "~utils/conversation-list-loader"
 import { READING_HISTORY_RESTORE_TOKEN_ATTRIBUTE } from "~utils/reading-history-navigation"
 import {
   API_OUTLINE_PARSE_FAILURE_LIMIT,
@@ -53,6 +56,7 @@ import {
   type AnchorData,
   type ConversationDeleteTarget,
   type ConversationInfo,
+  type ConversationLoadOptions,
   type ConversationObserverConfig,
   type ExportConfig,
   type ExportLifecycleContext,
@@ -62,9 +66,14 @@ import {
   type OutlineSource,
   type PanelAvoidanceConfig,
   type SiteDeleteConversationResult,
+  type UserQueryEnhanceResult,
   type ZenModeConfig,
 } from "./base"
 import { CLAUDE_CONFIG, CLAUDE_CONFIG_VERSION, type ClaudeSiteConfig } from "./claude-config"
+import {
+  CLAUDE_CONVERSATIONS_PATH_PATTERN,
+  parseClaudeConversationPage,
+} from "./claude-conversation-list"
 import type { BuiltinSiteConfig } from "./declarative"
 
 const CLAUDE_DELETE_REASON = {
@@ -104,7 +113,7 @@ const CLAUDE_CANCEL_KEYWORDS = [
   "cancelar",
 ]
 
-const ORG_ID_REGEX = /^[a-f0-9-]{36}$/i
+const ORG_ID_REGEX = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i
 
 const CLAUDE_BLOCK_MATH_PATTERNS = [/(^|[^\\])\$\$[\s\S]+?\$\$/m, /\\\[[\s\S]+?\\\]/m]
 
@@ -115,6 +124,9 @@ const CLAUDE_INLINE_MATH_PATTERNS = [
 
 const CLAUDE_DOCUMENT_OUTLINE_SOURCE_ID = "document"
 const CLAUDE_EXPORT_ROOT_ATTR = "data-gh-claude-export-root"
+
+// 本地隔离与站点 API 共用当前组织，避免同一账号下的工作空间互相混入。
+const CID_STORAGE_KEY = "ccd-sync-org"
 
 // 会话接口大纲数据源的拉取冷却与贴底判定（与 deepseek 同值）
 const CLAUDE_API_OUTLINE_FETCH_BACKOFF_MS = 10_000
@@ -159,15 +171,45 @@ function applyClaudeThemeDomHints(mode: "light" | "dark") {
   const root = document.documentElement
   const body = document.body
 
-  root.classList.toggle("dark", mode === "dark")
-  root.classList.remove("light")
-  root.style.colorScheme = mode
+  const shouldBeDark = mode === "dark"
+  if (root.classList.contains("dark") !== shouldBeDark) {
+    root.classList.toggle("dark", shouldBeDark)
+  }
+  if (root.classList.contains("light")) {
+    root.classList.remove("light")
+  }
+
+  // Hub 布局通过 html[data-mode="light"|"dark"] 及内部 .cds-root[data-mode] 驱动主题；
+  // 仅更新亮/暗模式节点，避免触碰 cowork 等业务 data-mode 属性。
+  const rootDataMode = root.getAttribute("data-mode")
+  if (rootDataMode === "light" || rootDataMode === "dark") {
+    if (rootDataMode !== mode) {
+      root.setAttribute("data-mode", mode)
+    }
+    document
+      .querySelectorAll('.cds-root[data-mode="light"], .cds-root[data-mode="dark"]')
+      .forEach((node) => {
+        if (node.getAttribute("data-mode") !== mode) {
+          node.setAttribute("data-mode", mode)
+        }
+      })
+  }
+
+  if (root.style.colorScheme !== mode) {
+    root.style.colorScheme = mode
+  }
 
   if (!body) return
 
-  body.classList.remove("dark", "light")
-  body.removeAttribute("data-theme")
-  body.style.removeProperty("color-scheme")
+  if (body.classList.contains("dark") || body.classList.contains("light")) {
+    body.classList.remove("dark", "light")
+  }
+  if (body.hasAttribute("data-theme")) {
+    body.removeAttribute("data-theme")
+  }
+  if (body.style.getPropertyValue("color-scheme")) {
+    body.style.removeProperty("color-scheme")
+  }
 }
 
 function getClaudeThemeTabId(): string {
@@ -221,8 +263,11 @@ interface ClaudeOutlineCacheEntry {
 
 export class ClaudeAdapter extends SiteAdapter {
   protected config: ClaudeSiteConfig = CLAUDE_CONFIG
-  private activeOrganizationId: string | null = null
-  private activeOrganizationIdExpiresAt = 0
+  private apiConversations: Map<string, ConversationInfo> | null = null
+  private apiConversationsScope = ""
+  private conversationListController: AbortController | null = null
+  private conversationListListeners = new Set<() => void>()
+  private stopConversationListCapture: (() => void) | null = null
   private exportDocumentCache: ClaudeDocumentExportCacheEntry[] = []
   private exportApiMessages: ExportMessage[] | null = null
   private exportApiBundle: ExportBundle | null = null
@@ -357,6 +402,18 @@ export class ClaudeAdapter extends SiteAdapter {
 
   // ==================== 对话管理 ====================
 
+  /**
+   * 获取当前组织标识，同时用于本地对话隔离和站点 API 请求。
+   * 旧 owner 记录保持原样，由实际同步到的对话逐条更新归属并保留元数据。
+   */
+  getCurrentCid(): string | undefined {
+    const raw = window.localStorage.getItem(CID_STORAGE_KEY)
+    if (!raw) return undefined
+
+    const orgId = raw.trim().replace(/^"(.*)"$/, "$1")
+    return ORG_ID_REGEX.test(orgId) ? orgId : undefined
+  }
+
   private getClaudeConversationItems(root: ParentNode = document): Element[] {
     return Array.from(root.querySelectorAll(this.config.conversation.itemSelector))
   }
@@ -402,13 +459,14 @@ export class ClaudeAdapter extends SiteAdapter {
     return this.config.conversation.urlTemplate.replace("{id}", id)
   }
 
-  private extractClaudeConversationInfo(element: Element): ConversationInfo | null {
+  private extractClaudeConversationInfo(element: Element, cid?: string): ConversationInfo | null {
     const id = this.getClaudeConversationId(element)
     if (!id) return null
 
     const href = element.getAttribute("href") || this.getClaudeConversationPath(id)
     return {
       id,
+      cid,
       title: this.getClaudeConversationTitle(element),
       url: new URL(href, this.getNewTabUrl()).href,
       isActive: window.location.href.includes(id),
@@ -417,9 +475,169 @@ export class ClaudeAdapter extends SiteAdapter {
   }
 
   getConversationList(): ConversationInfo[] {
+    this.ensureApiConversationsScope()
+    const cid = this.getCurrentCid() || undefined
+    if (this.apiConversations) {
+      const sessionId = this.getSessionId()
+      return Array.from(this.apiConversations.values(), (item) => ({
+        ...item,
+        cid,
+        url: new URL(this.getClaudeConversationPath(item.id), this.getNewTabUrl()).href,
+        isActive: item.id === sessionId,
+      }))
+    }
     return this.getClaudeConversationItems()
-      .map((element) => this.extractClaudeConversationInfo(element))
+      .map((element) => this.extractClaudeConversationInfo(element, cid))
       .filter((conversation): conversation is ConversationInfo => conversation !== null)
+  }
+
+  private ensureApiConversationsScope(): void {
+    const scope = this.getConversationSyncContext()
+    if (scope === this.apiConversationsScope) return
+    this.apiConversationsScope = scope
+    this.apiConversations = null
+  }
+
+  async loadAllConversations(options: ConversationLoadOptions = {}): Promise<boolean> {
+    return this.fetchConversationList(true, options)
+  }
+
+  private async fetchConversationList(
+    allPages: boolean,
+    options: ConversationLoadOptions = {},
+  ): Promise<boolean> {
+    while (this.conversationListController) {
+      await waitForConversationLoad(100, options.signal)
+    }
+    options.signal?.throwIfAborted()
+    this.ensureApiConversationsScope()
+    const scope = this.apiConversationsScope
+    const cid = this.getCurrentCid() || undefined
+    const controller = new AbortController()
+    this.conversationListController = controller
+    const onAbort = () => controller.abort(options.signal?.reason)
+    options.signal?.addEventListener("abort", onAbort, { once: true })
+    const timeout = setTimeout(() => {
+      controller.abort(new Error("Claude conversation list request timed out"))
+    }, 90000)
+    const assertCurrentContext = () => {
+      controller.signal.throwIfAborted()
+      if (this.getConversationSyncContext() !== scope) {
+        throw new Error("Claude conversation sync context changed")
+      }
+    }
+
+    try {
+      const orgId = this.getCurrentCid()
+      assertCurrentContext()
+      if (!orgId) throw new Error("Claude conversation organization is unavailable")
+
+      // 全量翻到底才替换快照；首屏预取和页面捕获只能合并，不能据此判断缺失。
+      const seen = allPages ? new Map<string, ConversationInfo>() : new Map(this.apiConversations)
+      let offset = 0
+      while (true) {
+        assertCurrentContext()
+        const url = new URL(
+          `/api/organizations/${encodeURIComponent(orgId)}/chat_conversations_v2`,
+          window.location.origin,
+        )
+        url.search = new URLSearchParams({
+          limit: "30",
+          offset: String(offset),
+          archived: "false",
+          light_settings: "true",
+          consistency: "eventual",
+        }).toString()
+        const response = await fetch(url.href, {
+          method: "GET",
+          credentials: "include",
+          cache: "no-store",
+          headers: this.buildNativeApiHeaders(),
+          signal: controller.signal,
+        })
+        if (!response.ok) {
+          throw new Error(`Claude conversation list responded ${response.status}`)
+        }
+        const page = parseClaudeConversationPage(await response.json())
+        assertCurrentContext()
+        const previousCount = seen.size
+        page.items.forEach((item) => seen.set(item.id, item))
+        if (page.hasMore && (!page.items.length || (allPages && seen.size === previousCount))) {
+          throw new Error("Claude conversation pagination did not advance")
+        }
+        if (!page.hasMore || !allPages) {
+          this.apiConversations = seen
+          options.onProgress?.(this.getConversationList())
+          return !page.hasMore
+        }
+        options.onProgress?.(Array.from(seen.values(), (item) => ({ ...item, cid })))
+        offset += page.items.length
+      }
+    } finally {
+      clearTimeout(timeout)
+      options.signal?.removeEventListener("abort", onAbort)
+      this.conversationListController = null
+    }
+  }
+
+  onConversationListChange(callback: () => void): () => void {
+    this.conversationListListeners.add(callback)
+    if (!this.stopConversationListCapture) {
+      this.stopConversationListCapture = subscribeNetworkResponses(
+        {
+          id: "claude:conversation-list",
+          method: "GET",
+          pathPattern: CLAUDE_CONVERSATIONS_PATH_PATTERN,
+        },
+        (response) => {
+          if (this.conversationListController) return
+          try {
+            const url = new URL(response.url)
+            const orgId = url.pathname.match(
+              new RegExp(CLAUDE_CONVERSATIONS_PATH_PATTERN, "i"),
+            )?.[1]
+            const currentOrgId = this.getCurrentCid()
+            if (
+              url.origin !== window.location.origin ||
+              !orgId ||
+              orgId !== currentOrgId ||
+              url.searchParams.get("archived") !== "false"
+            ) {
+              return
+            }
+            const page = parseClaudeConversationPage(JSON.parse(response.body))
+            this.ensureApiConversationsScope()
+            const conversations = (this.apiConversations ??= new Map())
+            page.items.forEach((item) => conversations.set(item.id, item))
+          } catch (error) {
+            console.warn("[ClaudeAdapter] Invalid captured conversation list:", error)
+            return
+          }
+          this.conversationListListeners.forEach((listener) => listener())
+        },
+      )
+    }
+
+    queueMicrotask(() => {
+      if (!this.conversationListListeners.has(callback) || this.conversationListController) return
+      void this.fetchConversationList(false)
+        .then(() => {
+          this.conversationListListeners.forEach((listener) => listener())
+        })
+        .catch((error) => {
+          if (this.conversationListListeners.size > 0) {
+            console.warn("[ClaudeAdapter] Failed to refresh conversation list:", error)
+          }
+        })
+    })
+
+    return () => {
+      this.conversationListListeners.delete(callback)
+      if (this.conversationListListeners.size > 0) return
+      this.stopConversationListCapture?.()
+      this.stopConversationListCapture = null
+      this.conversationListController?.abort()
+    }
   }
 
   getSidebarScrollContainer(): Element | null {
@@ -470,6 +688,7 @@ export class ClaudeAdapter extends SiteAdapter {
     }
 
     const uiSuccess = await this.deleteConversationViaUi(target.id)
+    if (uiSuccess) this.apiConversations?.delete(target.id)
     return {
       id: target.id,
       success: uiSuccess,
@@ -481,7 +700,7 @@ export class ClaudeAdapter extends SiteAdapter {
   private async tryDeleteViaNativeApi(
     target: ConversationDeleteTarget,
   ): Promise<SiteDeleteConversationResult> {
-    const orgId = await this.getActiveOrganizationId()
+    const orgId = this.getCurrentCid()
     if (!orgId) {
       return {
         id: target.id,
@@ -598,175 +817,6 @@ export class ClaudeAdapter extends SiteAdapter {
     }
   }
 
-  private async getActiveOrganizationId(forceRefresh = false): Promise<string | null> {
-    const now = Date.now()
-    if (
-      !forceRefresh &&
-      this.activeOrganizationId &&
-      this.activeOrganizationIdExpiresAt > now + 5 * 1000
-    ) {
-      return this.activeOrganizationId
-    }
-
-    if (this.isUserscriptRuntime()) {
-      const fromApi = await this.fetchOrganizationIdFromApi()
-      if (fromApi) {
-        this.activeOrganizationId = fromApi
-        this.activeOrganizationIdExpiresAt = now + 10 * 60 * 1000
-        return fromApi
-      }
-
-      const fromStorage = this.getOrganizationIdFromStorage()
-      if (fromStorage) {
-        this.activeOrganizationId = fromStorage
-        this.activeOrganizationIdExpiresAt = now + 10 * 60 * 1000
-        return fromStorage
-      }
-
-      const fromCookie = this.getCookieValue("lastActiveOrg")
-      if (this.isValidOrganizationId(fromCookie)) {
-        this.activeOrganizationId = fromCookie
-        this.activeOrganizationIdExpiresAt = now + 10 * 60 * 1000
-        return fromCookie
-      }
-
-      return null
-    }
-
-    const fromCookie = this.getCookieValue("lastActiveOrg")
-    if (this.isValidOrganizationId(fromCookie)) {
-      this.activeOrganizationId = fromCookie
-      this.activeOrganizationIdExpiresAt = now + 10 * 60 * 1000
-      return fromCookie
-    }
-
-    const fromStorage = this.getOrganizationIdFromStorage()
-    if (fromStorage) {
-      this.activeOrganizationId = fromStorage
-      this.activeOrganizationIdExpiresAt = now + 10 * 60 * 1000
-      return fromStorage
-    }
-
-    const fromApi = await this.fetchOrganizationIdFromApi()
-    if (fromApi) {
-      this.activeOrganizationId = fromApi
-      this.activeOrganizationIdExpiresAt = now + 10 * 60 * 1000
-      return fromApi
-    }
-
-    return null
-  }
-
-  private isUserscriptRuntime(): boolean {
-    return typeof __PLATFORM__ !== "undefined" && __PLATFORM__ === "userscript"
-  }
-
-  private async fetchOrganizationIdFromApi(): Promise<string | null> {
-    try {
-      const response = await fetch("/api/organizations", {
-        method: "GET",
-        headers: { accept: "application/json, text/plain, */*" },
-        credentials: "include",
-      })
-      if (!response.ok) return null
-
-      const payload = (await response.json()) as unknown
-      return this.extractOrganizationId(payload)
-    } catch {
-      return null
-    }
-  }
-
-  private getOrganizationIdFromStorage(): string | null {
-    const directKeys = [
-      "lastActiveOrg",
-      "activeOrg",
-      "organizationId",
-      "lastActiveOrganization",
-      "LSS-lastActiveOrg",
-    ]
-
-    for (const key of directKeys) {
-      const raw = localStorage.getItem(key)
-      const orgId = this.extractOrganizationId(raw)
-      if (orgId) return orgId
-    }
-
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i)
-      if (!key || !key.toLowerCase().includes("org")) continue
-      const raw = localStorage.getItem(key)
-      const orgId = this.extractOrganizationId(raw)
-      if (orgId) return orgId
-    }
-
-    return null
-  }
-
-  private extractOrganizationId(payload: unknown): string | null {
-    if (!payload) return null
-
-    if (typeof payload === "string") {
-      const trimmed = payload.trim().replace(/^"(.*)"$/, "$1")
-      if (this.isValidOrganizationId(trimmed)) return trimmed
-
-      if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-        try {
-          return this.extractOrganizationId(JSON.parse(trimmed))
-        } catch {
-          return null
-        }
-      }
-
-      const match = trimmed.match(/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/i)
-      return match ? match[0] : null
-    }
-
-    if (Array.isArray(payload)) {
-      for (const item of payload) {
-        const id = this.extractOrganizationId(item)
-        if (id) return id
-      }
-      return null
-    }
-
-    if (typeof payload === "object") {
-      const record = payload as Record<string, unknown>
-      const candidateKeys = [
-        "uuid",
-        "id",
-        "organization_uuid",
-        "organization_id",
-        "organizationId",
-        "org_uuid",
-      ]
-
-      for (const key of candidateKeys) {
-        const value = record[key]
-        if (typeof value === "string" && this.isValidOrganizationId(value)) {
-          return value
-        }
-      }
-
-      for (const nestedKey of [
-        "organizations",
-        "organization",
-        "activeOrganization",
-        "currentOrganization",
-      ]) {
-        const nested = record[nestedKey]
-        const id = this.extractOrganizationId(nested)
-        if (id) return id
-      }
-    }
-
-    return null
-  }
-
-  private isValidOrganizationId(value: string | null | undefined): boolean {
-    return typeof value === "string" && ORG_ID_REGEX.test(value)
-  }
-
   private readAnthropicDeviceId(): string | null {
     return this.getCookieValue("anthropic-device-id")
   }
@@ -790,7 +840,8 @@ export class ClaudeAdapter extends SiteAdapter {
       return fromGlobal
     }
 
-    return null
+    const fromRoot = document.documentElement.getAttribute("data-git-hash")?.trim()
+    return fromRoot || null
   }
 
   private getCookieValue(name: string): string | null {
@@ -806,6 +857,7 @@ export class ClaudeAdapter extends SiteAdapter {
   }
 
   private syncSidebarAfterRemoteDelete(id: string): void {
+    this.apiConversations?.delete(id)
     const row = this.findConversationRow(id)
     if (!row) return
 
@@ -1049,8 +1101,8 @@ export class ClaudeAdapter extends SiteAdapter {
   }
 
   isValidTextarea(element: HTMLElement): boolean {
-    if (element.offsetParent === null) return false
-    if (element.closest(".gh-main-panel")) return false
+    if (!this.isTextareaVisible(element)) return false
+    if (isInsideOphelUi(element)) return false
 
     return element.matches(this.config.sitePrivateSelectors.validTextarea)
   }
@@ -1429,7 +1481,7 @@ export class ClaudeAdapter extends SiteAdapter {
   getModelName(): string | null {
     for (const selector of this.config.modelSwitcher.selectorButtonSelectors) {
       const selectorButton = document.querySelector(selector)
-      const name = selectorButton?.textContent?.trim()
+      const name = selectorButton?.textContent?.replace(/\s+/g, " ").trim()
       if (name) return name
     }
     return null
@@ -1509,10 +1561,6 @@ export class ClaudeAdapter extends SiteAdapter {
   }
 
   // ==================== 杂项 ====================
-
-  getNewChatButtonSelectors(): string[] {
-    return [...this.config.selectors.newChatButton]
-  }
 
   getDefaultLockSettings(): { enabled: boolean; keyword: string } {
     return { enabled: false, keyword: "sonnet" }
@@ -1864,7 +1912,7 @@ export class ClaudeAdapter extends SiteAdapter {
       .catch((error) => {
         // 网络/HTTP 失败同样计入熔断：连续失败时滚动回填兜底需要启动
         this.apiOutlineFailures += 1
-        console.warn("[ClaudeAdapter] Failed to fetch conversation outline:", error)
+        console.debug("[ClaudeAdapter] Failed to fetch conversation outline:", error)
       })
       .finally(() => {
         this.apiOutlineFetchPromise = null
@@ -1889,7 +1937,7 @@ export class ClaudeAdapter extends SiteAdapter {
   private async fetchApiOutline(
     sessionId: string,
   ): Promise<"changed" | "unchanged" | "parse-failed" | "no-org"> {
-    const orgId = await this.getActiveOrganizationId()
+    const orgId = this.getCurrentCid()
     if (!orgId) return "no-org"
 
     const response = await fetch(this.buildConversationApiUrl(orgId, sessionId), {
@@ -2060,7 +2108,7 @@ export class ClaudeAdapter extends SiteAdapter {
     while (!this.isClaudeVirtualConversation()) {
       if (signal?.aborted) return false
       if (Date.now() >= deadline) {
-        console.warn("[Ophel] Reading history restore skipped: Claude message list not ready")
+        console.debug("[Ophel] Reading history restore skipped: Claude message list not ready")
         return false
       }
       await this.sleep(100)
@@ -2096,7 +2144,7 @@ export class ClaudeAdapter extends SiteAdapter {
     }
     if (signal?.aborted) return false
     if (!row) {
-      console.warn("[Ophel] Reading history restore skipped: Claude message not found", rowKey)
+      console.debug("[Ophel] Reading history restore skipped: Claude message not found", rowKey)
       return false
     }
 
@@ -2104,7 +2152,7 @@ export class ClaudeAdapter extends SiteAdapter {
     if (anchor.textSignature) {
       const current = (row.textContent || "").trim().substring(0, 50)
       if (current !== anchor.textSignature) {
-        console.warn(
+        console.debug(
           "[Ophel] Reading history restore skipped: Claude message content changed",
           rowKey,
         )
@@ -2733,7 +2781,7 @@ export class ClaudeAdapter extends SiteAdapter {
     if (!sessionId) return null
 
     try {
-      const orgId = await this.getActiveOrganizationId()
+      const orgId = this.getCurrentCid()
       if (!orgId) return null
 
       const response = await fetch(this.buildConversationApiUrl(orgId, sessionId), {
@@ -3120,56 +3168,27 @@ export class ClaudeAdapter extends SiteAdapter {
   }
 
   extractUserQueryMarkdown(element: Element): string {
-    // Claude 对用户输入已经部分渲染了 Markdown（blockquote, ul, pre）
-    // 但标题和加粗没有渲染，仍然是纯文本在 <p class="whitespace-pre-wrap"> 中
-    // 我们需要提取需要增强的 <p> 元素的文本
-
-    // 检查是否有包含未渲染 Markdown 的 <p> 元素
-    const textParagraphs = element.querySelectorAll(this.config.sitePrivateSelectors.userQueryText)
-    if (textParagraphs.length === 0) {
-      return ""
+    const markdown = htmlToMarkdown(element).trim()
+    if (markdown) {
+      return markdown
     }
-
-    // 收集需要渲染的段落内容
-    const paragraphsToRender: string[] = []
-    textParagraphs.forEach((p) => {
-      const text = p.textContent || ""
-      if (shouldEnhanceClaudeParagraph(text)) {
-        paragraphsToRender.push(text)
-      }
-    })
-
-    // 如果没有需要渲染的段落，返回空
-    if (paragraphsToRender.length === 0) {
-      return ""
-    }
-
-    // 返回一个能通过 looksLikeMarkdown 检查的字符串
-    // looksLikeMarkdown 需要：包含换行 + 命中 Markdown 模式
-    // 实际渲染逻辑在 replaceUserQueryContent 中处理
-    return "# CLAUDE_INCREMENTAL\nplaceholder"
+    return this.extractUserQueryText(element)
   }
 
-  replaceUserQueryContent(element: Element, _html: string): boolean {
+  enhanceUserQueryElement(element: Element): UserQueryEnhanceResult {
     // Claude 增量增强策略：
-    // 只替换 <p class="whitespace-pre-wrap"> 中未渲染的 Markdown
-    // 保留 Claude 已渲染的 <blockquote>, <ul>, <pre> 等
-
-    // 检查是否已经处理过
-    if (element.querySelector(".gh-claude-enhanced")) {
-      return false
-    }
-
+    // 只替换 <p class="whitespace-pre-wrap"> 中未渲染的 Markdown，
+    // 保留 Claude 已渲染的 <blockquote>, <ul>, <pre> 与既有 .gh-claude-enhanced 块。
     const textParagraphs = element.querySelectorAll(this.config.sitePrivateSelectors.userQueryText)
-    if (textParagraphs.length === 0) return false
-
     let hasChanges = false
+    let needsMath = false
+    let needsCodeCopy = false
 
     textParagraphs.forEach((p) => {
       const text = p.textContent || ""
 
       if (!shouldEnhanceClaudeParagraph(text)) {
-        return // 这个段落不需要处理
+        return
       }
 
       const html = renderMarkdown(text, false, { enableMath: true })
@@ -3183,9 +3202,37 @@ export class ClaudeAdapter extends SiteAdapter {
       // 替换原始 <p> 元素
       p.replaceWith(rendered)
       hasChanges = true
+      if (html.includes("katex")) {
+        needsMath = true
+      }
+      if (html.includes("gh-code-wrapper")) {
+        needsCodeCopy = true
+      }
     })
 
-    return hasChanges
+    // 若之前已渲染但 KaTeX/代码样式曾被中断，补充汇报既有增强容器的需求信号
+    if (!needsMath || !needsCodeCopy) {
+      const enhancedContainers = element.querySelectorAll(".gh-claude-enhanced")
+      for (const container of enhancedContainers) {
+        if (!needsMath && container.querySelector(".katex") !== null) {
+          needsMath = true
+        }
+        if (!needsCodeCopy && container.querySelector(".gh-code-copy-btn") !== null) {
+          needsCodeCopy = true
+        }
+        if (needsMath && needsCodeCopy) break
+      }
+    }
+
+    return {
+      enhanced: hasChanges,
+      needsMath,
+      needsCodeCopy,
+    }
+  }
+
+  replaceUserQueryContent(element: Element, _html: string): boolean {
+    return this.enhanceUserQueryElement(element).enhanced
   }
 
   private extractClaudeUserQueryExportContent(
@@ -3797,10 +3844,12 @@ export class ClaudeAdapter extends SiteAdapter {
     const container = this.getClaudeThoughtBlockContainer(button)
     if (!container) return false
 
-    const statusText = container
-      .querySelector(this.config.sitePrivateSelectors.thoughtStatus)
-      ?.textContent?.trim()
-    return Boolean(statusText)
+    return Boolean(this.getClaudeThoughtStatusText(container))
+  }
+
+  private getClaudeThoughtStatusText(container: Element): string {
+    const status = container.querySelector(this.config.sitePrivateSelectors.thoughtStatus)
+    return status?.getAttribute("data-cds-row-title")?.trim() || status?.textContent?.trim() || ""
   }
 
   private getClaudeThoughtBlockContainer(element: Element): HTMLElement | null {
@@ -3896,10 +3945,7 @@ export class ClaudeAdapter extends SiteAdapter {
       const markdown = this.extractClaudeThoughtMarkdown(container).trim()
       if (!markdown) return
 
-      const title =
-        container
-          .querySelector(this.config.sitePrivateSelectors.thoughtStatus)
-          ?.textContent?.trim() || ""
+      const title = this.getClaudeThoughtStatusText(container)
       blocks.push(this.formatAsThoughtBlockquote(markdown, title))
     })
 
@@ -3975,7 +4021,8 @@ export class ClaudeAdapter extends SiteAdapter {
     return {
       selector: this.config.conversation.itemSelector,
       shadow: this.config.conversation.shadow ?? false,
-      extractInfo: (el: Element): ConversationInfo | null => this.extractClaudeConversationInfo(el),
+      extractInfo: (el: Element): ConversationInfo | null =>
+        this.extractClaudeConversationInfo(el, this.getCurrentCid() || undefined),
       getTitleElement: (el: Element): Element | null => {
         return this.getClaudeConversationTitleElement(el)
       },
@@ -3984,15 +4031,8 @@ export class ClaudeAdapter extends SiteAdapter {
 
   navigateToConversation(id: string, url?: string): boolean {
     const targetUrl = url || new URL(this.getClaudeConversationPath(id), this.getNewTabUrl()).href
-    const link = this.findConversationRow(id)
-    if (link && this.config.conversation.navigationStrategy === "click-item") {
-      link.click()
-      return true
-    }
-    // 降级：优先 history 导航免刷新（路由响应 popstate，已实测），失败再直接跳转
     if (this.navigateViaHistory(targetUrl)) return true
-    window.location.href = targetUrl
-    return true
+    return super.navigateToConversation(id, targetUrl)
   }
 
   getSessionName(): string | null {
@@ -4017,11 +4057,41 @@ export class ClaudeAdapter extends SiteAdapter {
     return `min(${numeric}vw, calc(100vw - 32px))`
   }
 
+  private normalizeDockTranscriptWidth(width: string): string {
+    const trimmed = width.trim()
+    if (!trimmed.endsWith("%")) {
+      return trimmed
+    }
+
+    const numeric = Number.parseFloat(trimmed)
+    if (!Number.isFinite(numeric)) {
+      return trimmed
+    }
+
+    // [data-turns] 有左右 padding-inline: var(--rim)，并在 --chat-body-end-inset 生效时通过
+    // margin-inline-end: calc(-1 * var(--past-end)) 向外扩展；同级 #dock 的百分比参照滚动容器，
+    // 需计入 var(--past-end, 0px) 并扣除两侧 --rim，保持输入框与正文 0px 对齐。
+    return `calc((100% + var(--past-end, 0px) - 2 * var(--rim, 12px)) * ${numeric} / 100)`
+  }
+
   getWidthSelectors() {
-    return this.config.widthSelectors.map((selector) => ({
-      ...selector,
-      transformValue: (width: string) => this.normalizeContentMaxWidth(width),
-    }))
+    return this.config.widthSelectors.map((selector) => {
+      if (selector.value) {
+        return { ...selector }
+      }
+      if (selector.property === "--transcript-width") {
+        return {
+          ...selector,
+          transformValue: selector.selector.includes("#dock")
+            ? (width: string) => this.normalizeDockTranscriptWidth(width)
+            : undefined,
+        }
+      }
+      return {
+        ...selector,
+        transformValue: (width: string) => this.normalizeContentMaxWidth(width),
+      }
+    })
   }
 
   getPanelAvoidanceConfig(): PanelAvoidanceConfig {
@@ -4091,6 +4161,8 @@ export class ClaudeAdapter extends SiteAdapter {
       {
         selector: this.config.sitePrivateSelectors.userQueryWidth,
         property: "max-width",
+        // 用户消息气泡默认右对齐，不额外追加左右 auto 居中
+        noCenter: true,
       },
     ]
   }

@@ -245,7 +245,11 @@ export class YuanbaoAdapter extends SiteAdapter {
     const primary = document.querySelector(
       this.config.sitePrivateSelectors.primarySubmitButton,
     ) as HTMLElement | null
-    if (this.isVisibleElement(primary) && !this.isDisabledActionButton(primary)) {
+    if (
+      this.isVisibleElement(primary) &&
+      !this.isDisabledActionButton(primary) &&
+      !this.isStopLikeButton(primary)
+    ) {
       return primary
     }
 
@@ -301,9 +305,9 @@ export class YuanbaoAdapter extends SiteAdapter {
     return cleaned
   }
 
-  getCurrentCid(): string | null {
+  getCurrentCid(): string | undefined {
     const raw = localStorage.getItem(USER_ID_STORAGE_KEY)
-    if (!raw) return null
+    if (!raw) return undefined
 
     try {
       const parsed = JSON.parse(raw) as unknown
@@ -318,7 +322,7 @@ export class YuanbaoAdapter extends SiteAdapter {
       // 回退到原始值
     }
 
-    return raw.trim() || null
+    return raw.trim() || undefined
   }
 
   getConversationTitle(): string | null {
@@ -377,34 +381,6 @@ export class YuanbaoAdapter extends SiteAdapter {
   }
 
   navigateToConversation(id: string, url?: string): boolean {
-    if (this.config.conversation.navigationStrategy === "location") {
-      return super.navigateToConversation(id, url || this.buildConversationUrl(id))
-    }
-
-    const beforeState = this.captureConversationNavigationState()
-    const row = this.findConversationRowById(id)
-
-    if (row) {
-      const titleElement = this.findConversationTitleElement(row)
-      const clickable =
-        this.resolveClickableTarget(titleElement) ||
-        (row.querySelector("a[href]") as HTMLElement | null) ||
-        this.resolveClickableTarget(row) ||
-        row
-      this.simulateClick(clickable)
-      window.setTimeout(() => {
-        if (!this.hasConversationNavigationChanged(beforeState)) {
-          // 点击未生效时优先 history 导航免刷新（路由响应 popstate，已实测）
-          const targetUrl = url || this.buildConversationUrl(id)
-          if (!this.navigateViaHistory(targetUrl)) {
-            super.navigateToConversation(id, targetUrl)
-          }
-        }
-      }, 800)
-      return true
-    }
-
-    // 降级：优先 history 导航免刷新，失败再整页刷新
     const targetUrl = url || this.buildConversationUrl(id)
     if (this.navigateViaHistory(targetUrl)) return true
     return super.navigateToConversation(id, targetUrl)
@@ -702,6 +678,10 @@ export class YuanbaoAdapter extends SiteAdapter {
     }
   }
 
+  getThemeTransitionMode(): "sync" | "event" | "async-ui" {
+    return "event"
+  }
+
   async toggleTheme(targetMode: "light" | "dark"): Promise<boolean> {
     try {
       localStorage.setItem(THEME_STORAGE_KEY, targetMode)
@@ -744,10 +724,6 @@ export class YuanbaoAdapter extends SiteAdapter {
         ? [...this.config.modelSwitcher.subMenuTriggers]
         : undefined,
     }
-  }
-
-  getNewChatButtonSelectors(): string[] {
-    return [...this.config.selectors.newChatButton]
   }
 
   getZenModeConfig() {

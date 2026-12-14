@@ -25,7 +25,6 @@ interface GeminiSiteSelectors extends SitePackSelectors {
   chatContent: string[]
   userQuery: string
   assistantResponse: string
-  newChatButton: string[]
   stopButton: string[]
   scrollContainer: string[]
   sidebarScrollContainer: string
@@ -173,7 +172,7 @@ export interface GeminiSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时递增（相对上一 release 版本 +1），使旧缓存 patch 自动失效。一次发版周期内无需重复递增。 */
-export const GEMINI_CONFIG_VERSION = 9
+export const GEMINI_CONFIG_VERSION = 11
 
 const createGeminiConfig = (): GeminiSiteConfig => {
   const userQuery = "user-query"
@@ -257,16 +256,20 @@ const createGeminiConfig = (): GeminiSiteConfig => {
         '[aria-label*="Enter a prompt"]',
       ],
       submitButton: [
-        'button[aria-label*="Send"]',
-        'button[aria-label*="发送"]',
-        ".send-button",
-        ".send-button.submit",
-        "button.send-button.submit",
-        "gem-icon-button.send-button.submit",
-        ".send-button-container button",
-        '[data-testid*="send"]',
-        '[data-test-id*="send-button"]',
-        'button:has(mat-icon[fonticon="send"])',
+        "gem-icon-button.send-button.submit:not(.stop) button",
+        "button.send-button.submit:not(.stop)",
+        '[data-test-id="send-button-container"] .send-button:not(.stop) button',
+        ".send-button-container .send-button:not(.stop) button",
+        '[data-test-id="send-button-container"] button:has(mat-icon[fonticon="arrow_upward"])',
+        '[data-test-id="send-button-container"] button:has(mat-icon[data-mat-icon-name="arrow_upward"])',
+        '.input-area-container button:has(mat-icon[fonticon="send"]):not(.stop)',
+        '.input-area-container button:has(mat-icon[data-mat-icon-name="send"]):not(.stop)',
+        '[data-test-id="send-button-container"] button[aria-label*="Send"]:not(.stop)',
+        '[data-test-id="send-button-container"] button[aria-label*="发送"]:not(.stop)',
+        '.send-button-container button[aria-label*="Send"]:not(.stop)',
+        '.send-button-container button[aria-label*="发送"]:not(.stop)',
+        '.input-area-container button[aria-label*="Send"]:not(.stop)',
+        '.input-area-container button[aria-label*="发送"]:not(.stop)',
       ],
       responseContainer,
       chatContent: [
@@ -278,23 +281,14 @@ const createGeminiConfig = (): GeminiSiteConfig => {
       ],
       userQuery,
       assistantResponse,
-      newChatButton: [
-        'gem-nav-list-item[data-test-id="new-chat-button"] a',
-        '[aria-label="New chat"]',
-        '[aria-label="新对话"]',
-        '[aria-label="发起新对话"]',
-        '[data-testid="new-chat-button"]',
-        '[data-test-id="new-chat-button"]',
-        '[data-test-id="expanded-button"]',
-        '[data-test-id="temp-chat-button"]',
-        'button[aria-label="临时对话"]',
-      ],
       stopButton: [
-        'button:has(mat-icon[fonticon="stop"])',
-        'mat-icon[fonticon="stop"]',
-        ".send-button.stop",
+        "gem-icon-button.send-button.stop button",
+        '[data-test-id="send-button-container"] .send-button.stop button',
         "button.send-button.stop",
-        "gem-icon-button.send-button.stop",
+        '[data-test-id="send-button-container"] button:has(mat-icon[fonticon="stop"])',
+        '[data-test-id="send-button-container"] button:has(mat-icon[data-mat-icon-name="stop"])',
+        'button:has(mat-icon[fonticon="stop"])',
+        'button:has(mat-icon[data-mat-icon-name="stop"])',
         '[data-test-id*="stop-button"]',
       ],
       scrollContainer: [responseContainer],
@@ -308,15 +302,17 @@ const createGeminiConfig = (): GeminiSiteConfig => {
       titleSelector: conversationTitle,
       urlTemplate: "/app/{id}",
       activeMatch: "a.mdc-list-item--activated",
-      navigationStrategy: "click-item",
       shadow: false,
     },
     generating: {
       existsSelectors: [
-        'mat-icon[fonticon="stop"]',
-        ".send-button.stop",
-        "button.send-button.stop",
         "gem-icon-button.send-button.stop",
+        "button.send-button.stop",
+        ".send-button.stop",
+        '[data-test-id="send-button-container"] mat-icon[fonticon="stop"]',
+        '[data-test-id="send-button-container"] mat-icon[data-mat-icon-name="stop"]',
+        '.input-area-container mat-icon[fonticon="stop"]',
+        '.input-area-container mat-icon[data-mat-icon-name="stop"]',
         '[data-test-id*="stop-button"]',
       ],
     },

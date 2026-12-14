@@ -102,6 +102,8 @@ export interface ClaudeTestResult {
  */
 export interface CheckRemoteConfigRequestOptions {
   sources?: readonly string[]
+  /** 为 true 时表示页面切入/后台自动静默检查，失败仅更新 lastError，不打告警日志 */
+  silent?: boolean
 }
 
 export interface PlatformRemoteConfig {
@@ -265,6 +267,7 @@ export type PlatformCapability =
   | "permissions" // 动态权限
   | "browserManagedHostPermissions" // 网站授权需在浏览器设置中管理
   | "tabs" // 跨标签页操作
+  | "popupWindows" // 支持独立 popup 窗口与窗口关闭事件（单窗口移动端浏览器不支持）
   | "declarativeNetRequest" // 网络请求规则
   | "commands" // 浏览器命令（全局快捷键）
   | "uninstallSurvey" // 卸载后自动打开问卷页（Safari 上 API 存在但不生效）

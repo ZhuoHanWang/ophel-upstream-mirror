@@ -1,7 +1,7 @@
 /**
  * Gemini 标准版适配器 (gemini.google.com)
  */
-import { bindDomTooltip, type DomTooltipBinding } from "~components/ui/Tooltip"
+import { bindDomTooltip, type DomTooltipBinding } from "~utils/dom-tooltip"
 import {
   DOWNLOAD_ICON_ARROW_PATH,
   DOWNLOAD_ICON_CHEVRON_PATH,
@@ -17,7 +17,13 @@ import {
 } from "~core/outline/dom-outline"
 import { platform } from "~platform"
 import { geminiNativeThemeCss } from "~styles/native-theme-adapters/gemini"
-import { DOMToolkit } from "~utils/dom-toolkit"
+import { DOMToolkit, isHiddenByAncestorStyle, isInsideOphelUi } from "~utils/dom-toolkit"
+import { getEditorText } from "~utils/editor-text"
+import {
+  CONVERSATION_LIST_READY_TIMEOUT_MS,
+  loadConversationList,
+  waitForConversationLoad,
+} from "~utils/conversation-list-loader"
 import {
   extractConversationTitleFromDocumentTitle,
   GEMINI_NATIVE_TAB_TITLE_ATTR,
@@ -41,6 +47,7 @@ import {
   type ExportMessage,
 } from "~utils/exporter"
 import { t } from "~utils/i18n"
+import { runAfterThemeTransition } from "~utils/theme-transition"
 import {
   createCopyIcon,
   createSVGElement,
@@ -75,6 +82,7 @@ import {
   type AutoHideInputConfig,
   type ConversationDeleteTarget,
   type ConversationInfo,
+  type ConversationLoadOptions,
   type ConversationObserverConfig,
   type ExportConfig,
   type ExportLifecycleContext,
@@ -213,6 +221,7 @@ class GeminiMyStuffEnhancer {
   private mediaByThumbnail = new Map<string, GeminiMyStuffRecord[]>()
   private documentByTimestamp = new Map<number, GeminiMyStuffRecord[]>()
   private documentByTitle = new Map<string, GeminiMyStuffRecord[]>()
+  private stopMediaCardWatch: (() => void) | null = null
 
   constructor(private readonly options: GeminiMyStuffEnhancerOptions) {}
 
@@ -221,9 +230,6 @@ class GeminiMyStuffEnhancer {
     this.started = true
 
     this.injectStyles()
-    DOMToolkit.each(this.options.getConfig().sitePrivateSelectors.myStuffMediaCard, (element) =>
-      this.enhanceMediaCard(element),
-    )
 
     document.addEventListener("click", this.handleDocumentClick, true)
     window.addEventListener("message", this.handleWindowMessage)
@@ -295,9 +301,21 @@ class GeminiMyStuffEnhancer {
     const active = this.isMyStuffPath()
     document.documentElement.classList.toggle(GEMINI_MYSTUFF_ACTIVE_CLASS, active)
 
-    if (!active) return
+    if (!active) {
+      this.stopMediaCardWatch?.()
+      this.stopMediaCardWatch = null
+      return
+    }
 
-    this.enhanceExistingMediaCards()
+    if (!this.stopMediaCardWatch) {
+      // 仅在 /mystuff 与 /library 路由下挂载 DOMToolkit.each，普通聊天页零开销
+      this.stopMediaCardWatch = DOMToolkit.each(
+        this.options.getConfig().sitePrivateSelectors.myStuffMediaCard,
+        (element) => this.enhanceMediaCard(element),
+      )
+    } else {
+      this.enhanceExistingMediaCards()
+    }
     void this.requestSync(force, this.getKindsForCurrentPath()).catch(() => {
       // 点击时会再强制拉一次，这里静默即可
     })
@@ -853,6 +871,10 @@ export class GeminiAdapter extends SiteAdapter {
     return match ? match[1] : "0"
   }
 
+  getConversationSyncContext(): string {
+    return JSON.stringify([this.getSiteInstanceKey(), this.getUserPathPrefix()])
+  }
+
   private getCurrentAccountEmail(): string | null {
     const now = Date.now()
     // 缓存命中（含空值）时短暂复用，减少频繁 DOM 扫描
@@ -1170,7 +1192,6 @@ export class GeminiAdapter extends SiteAdapter {
     button.type = "button"
     button.className = GEMINI_PANEL_MARKDOWN_ACTION_CLASS
     button.setAttribute("aria-label", this.getGeminiPanelMarkdownActionLabel(action))
-    button.title = this.getGeminiPanelMarkdownActionLabel(action)
     button.appendChild(
       action === "copy"
         ? createCopyIcon({ size: 18 })
@@ -1513,69 +1534,55 @@ export class GeminiAdapter extends SiteAdapter {
     return this.getChatsScrollableContainer()
   }
 
-  async loadAllConversations(): Promise<boolean> {
-    const sectionReady = await this.ensureChatsExpandableSectionOpen()
+  async loadAllConversations(options: ConversationLoadOptions = {}): Promise<boolean> {
+    const sectionReady = await this.ensureChatsExpandableSectionOpen(
+      options.signal,
+      options.readyTimeoutMs,
+    )
     if (!sectionReady) return false
 
-    let container = this.getSidebarScrollContainer() as HTMLElement | null
-    if (!container) return false
+    return loadConversationList({
+      ...options,
+      getContainer: () => this.getSidebarScrollContainer(),
+      readList: () => this.getConversationList(),
+      loadMore: (container) =>
+        this.scrollGeminiConversationHistoryToBottom(container, options.signal),
+      isLoading: () => this.isConversationHistoryLoading(),
+      idleMs: 4000,
+      idlePasses: 2,
+    })
+  }
 
-    let lastCount = this.getLoadedGeminiConversationCount()
-    let lastScrollHeight = container.scrollHeight
-    let lastProgressAt = Date.now()
-    const startedAt = Date.now()
-    const maxDurationMs = 90000
-    const idleAfterProgressMs = 4000
-    const minRounds = 6
-    const waitMs = 900
-
-    for (let round = 0; Date.now() - startedAt < maxDurationMs; round++) {
-      container = this.getSidebarScrollContainer() as HTMLElement | null
-      if (!container) break
-
-      this.scrollGeminiConversationHistoryToBottom(container)
-      await this.sleep(waitMs)
-
-      const currentCount = this.getLoadedGeminiConversationCount()
-      const currentScrollHeight = container.scrollHeight
-      const isLoading = this.isConversationHistoryLoading()
-      const hasProgress =
-        currentCount > lastCount || currentScrollHeight > lastScrollHeight || isLoading
-
-      if (currentCount > lastCount || currentScrollHeight > lastScrollHeight) {
-        lastCount = currentCount
-        lastScrollHeight = Math.max(lastScrollHeight, currentScrollHeight)
-        lastProgressAt = Date.now()
+  private async ensureChatsExpandableSectionOpen(
+    signal?: AbortSignal,
+    timeoutMs = CONVERSATION_LIST_READY_TIMEOUT_MS,
+  ): Promise<boolean> {
+    const start = Date.now()
+    let expanded = false
+    while (Date.now() - start < timeoutMs) {
+      signal?.throwIfAborted()
+      const section = this.getChatsExpandableSection()
+      const toggle = section?.querySelector<HTMLElement>("button[aria-expanded][aria-controls]")
+      if (!expanded && toggle?.getAttribute("aria-expanded") === "false") {
+        toggle.click()
+        expanded = true
       }
-
-      if (isLoading) {
-        lastProgressAt = Date.now()
+      if (
+        toggle?.getAttribute("aria-expanded") !== "false" &&
+        this.getConversationList().length > 0
+      ) {
+        return true
       }
-
-      const isIdle = !hasProgress && Date.now() - lastProgressAt >= idleAfterProgressMs
-      if (round >= minRounds && isIdle) {
-        return currentCount > 0
+      if (
+        toggle?.getAttribute("aria-expanded") === "true" &&
+        section?.querySelector(this.config.sitePrivateSelectors.conversationList)
+      ) {
+        return true
       }
+      await waitForConversationLoad(100, signal)
     }
 
     return false
-  }
-
-  private async ensureChatsExpandableSectionOpen(timeout = 2500): Promise<boolean> {
-    if (this.getConversationList().length > 0) return true
-
-    const section = this.getChatsExpandableSection()
-    if (!section) return false
-
-    section.click()
-
-    const start = Date.now()
-    while (Date.now() - start < timeout) {
-      if (this.getConversationList().length > 0) return true
-      await this.sleep(100)
-    }
-
-    return this.getConversationList().length > 0
   }
 
   private getChatsExpandableSection(): HTMLElement | null {
@@ -1599,22 +1606,23 @@ export class GeminiAdapter extends SiteAdapter {
   }
 
   private isConversationHistoryLoading(): boolean {
-    const loadingSpinner = document.querySelector(
+    const loadingSpinner = this.getChatsExpandableSection()?.querySelector(
       this.config.sitePrivateSelectors.historyLoadingSpinner,
     )
     return loadingSpinner instanceof HTMLElement && this.isVisible(loadingSpinner)
   }
 
-  private getLoadedGeminiConversationCount(): number {
-    const conversations =
-      (DOMToolkit.query(this.config.conversation.itemSelector, {
-        all: true,
-      }) as Element[]) || []
-
-    return conversations.length
-  }
-
-  private scrollGeminiConversationHistoryToBottom(container: HTMLElement): void {
+  private async scrollGeminiConversationHistoryToBottom(
+    container: Element,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const bottom = Math.max(0, container.scrollHeight - container.clientHeight)
+    if (bottom > 0 && container.scrollTop >= bottom - 1) {
+      container.scrollTop = Math.max(0, bottom - 1)
+      container.dispatchEvent(new Event("scroll", { bubbles: true, composed: true }))
+      await waitForConversationLoad(50, signal)
+    }
+    signal?.throwIfAborted()
     const targetTop = Math.max(container.scrollHeight, container.scrollTop + container.clientHeight)
 
     container.scrollTop = targetTop
@@ -1631,14 +1639,9 @@ export class GeminiAdapter extends SiteAdapter {
 
   private getChatsScrollableContainer(): Element | null {
     const privateSelectors = this.config.sitePrivateSelectors
-    const anchor = document.querySelector(
-      [
-        this.config.selectors.sidebarScrollContainer,
-        privateSelectors.chatsExpandableSection,
-        privateSelectors.chatsExpandableSectionFallback,
-        this.config.conversation.itemSelector,
-      ].join(","),
-    )
+    const anchor =
+      document.querySelector(privateSelectors.conversationList) ??
+      document.querySelector(this.config.conversation.itemSelector)
     if (!(anchor instanceof HTMLElement)) return null
 
     let current: HTMLElement | null = anchor
@@ -1651,13 +1654,15 @@ export class GeminiAdapter extends SiteAdapter {
       const style = window.getComputedStyle(current)
       const canScroll =
         /(auto|scroll|overlay)/i.test(style.overflowY) || current.classList.contains("chat-history")
-      if (canScroll && current.scrollHeight > current.clientHeight) {
+      if (canScroll && current.clientHeight > 0 && current.scrollHeight > current.clientHeight) {
         return current
       }
       current = current.parentElement
     }
 
-    return closestInfiniteScroller
+    return closestInfiniteScroller && closestInfiniteScroller.clientHeight > 0
+      ? closestInfiniteScroller
+      : null
   }
 
   getConversationObserverConfig(): ConversationObserverConfig {
@@ -1694,21 +1699,10 @@ export class GeminiAdapter extends SiteAdapter {
   }
 
   navigateToConversation(id: string, url?: string): boolean {
-    if (this.config.conversation.navigationStrategy === "location") {
-      return super.navigateToConversation(id, url)
-    }
-
-    // 新版侧边栏：通过配置化对话信号定位行，再点击内部链接。
-    const privateSelectors = this.config.sitePrivateSelectors
-    const row = this.findConversationRow(id)
-    const anchor = row?.querySelector(privateSelectors.conversationAnchor) as HTMLElement | null
-    if (anchor) {
-      anchor.click()
-      return true
-    }
-    // 降级：优先 history 导航免刷新，失败再整页刷新
-    if (url && this.navigateViaHistory(url)) return true
-    return super.navigateToConversation(id, url)
+    const path = this.config.conversation.urlTemplate.replace("{id}", encodeURIComponent(id))
+    const targetUrl = url || new URL(`${this.getUserPathPrefix()}${path}`, this.getNewTabUrl()).href
+    if (this.navigateViaHistory(targetUrl)) return true
+    return super.navigateToConversation(id, targetUrl)
   }
 
   async deleteConversationOnSite(
@@ -2343,10 +2337,6 @@ export class GeminiAdapter extends SiteAdapter {
     return this.getSessionName()
   }
 
-  getNewChatButtonSelectors(): string[] {
-    return [...this.config.selectors.newChatButton]
-  }
-
   getLatestReplyText(): string | null {
     const container = document.querySelector(this.getResponseContainerSelector())
     if (!container) return null
@@ -2478,14 +2468,134 @@ export class GeminiAdapter extends SiteAdapter {
     return [...this.config.selectors.submitButton]
   }
 
+  private isGeminiStopButtonElement(element: Element): boolean {
+    if (element.matches(".stop") || element.closest(".stop")) return true
+    return Boolean(
+      element.querySelector('mat-icon[fonticon="stop"], mat-icon[data-mat-icon-name="stop"]'),
+    )
+  }
+
+  private isGeminiControlVisible(element: HTMLElement): boolean {
+    if (!element.isConnected) return false
+    if (isInsideOphelUi(element)) return false
+
+    if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+      return element.offsetParent !== null
+    }
+
+    // 沿祖先链校验隐藏/透明态（覆盖 send-button-container、gem-icon-button 及任意 Angular 动画容器）
+    if (isHiddenByAncestorStyle(element)) return false
+
+    if (typeof element.getBoundingClientRect !== "function") {
+      return element.offsetParent !== null
+    }
+
+    const rect = element.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0
+  }
+
+  isSubmitButtonDisabled(button: HTMLElement): boolean {
+    if (super.isSubmitButtonDisabled(button)) return true
+
+    const host = button.closest("gem-icon-button")
+    if (!host) return false
+    return (
+      host.hasAttribute("disabled") ||
+      host.getAttribute("aria-disabled") === "true" ||
+      host.matches(".gem-button-disabled, .gem-icon-button-disabled")
+    )
+  }
+
+  findSubmitButton(editor: HTMLElement | null): HTMLElement | null {
+    // 生成期间发送槽位会切换为停止按钮，绝不能把停止按钮当成发送按钮返回
+    if (this.isGenerating()) return null
+
+    const scopes: ParentNode[] = []
+    for (const candidateScope of [
+      editor?.closest(".input-area-container"),
+      editor?.closest("input-container"),
+      editor?.closest("form"),
+    ]) {
+      if (candidateScope && !scopes.includes(candidateScope)) {
+        scopes.push(candidateScope)
+      }
+    }
+    // 存在输入区容器时仅在容器内查找，绝不逃逸到全局 document 扫宽泛选择器
+    if (scopes.length === 0) {
+      scopes.push(document)
+    }
+
+    const seen = new Set<HTMLElement>()
+    let firstVisibleFallback: HTMLElement | null = null
+
+    for (const scope of scopes) {
+      for (const selector of this.getSubmitButtonSelectors()) {
+        let matched: NodeListOf<Element>
+        try {
+          matched = scope.querySelectorAll(selector)
+        } catch {
+          continue
+        }
+
+        for (const node of Array.from(matched)) {
+          // 优先命中真实 <button>，避免点到 <gem-icon-button> 或 div[data-test-id="send-button-container"] 外壳
+          const candidate =
+            node.tagName.toUpperCase() === "BUTTON" ? node : node.querySelector("button") || node
+          if (!(candidate instanceof HTMLElement) || seen.has(candidate)) continue
+          seen.add(candidate)
+
+          if (this.isGeminiStopButtonElement(candidate)) continue
+          if (!this.isGeminiControlVisible(candidate)) continue
+
+          if (!this.isSubmitButtonDisabled(candidate)) {
+            return candidate
+          }
+
+          if (!firstVisibleFallback) {
+            firstVisibleFallback = candidate
+          }
+        }
+      }
+    }
+
+    return firstVisibleFallback
+  }
+
   isValidTextarea(element: HTMLElement): boolean {
-    if (element.offsetParent === null) return false
-    if (element.closest(".gh-main-panel")) return false
+    if (!this.isTextareaVisible(element)) return false
+    if (isInsideOphelUi(element)) return false
     return element.matches(this.config.sitePrivateSelectors.validTextarea)
   }
 
+  private hasExpectedEditorContent(editor: HTMLElement, content: string): boolean {
+    const expected = content.replace(/[\u200B\u200C\u200D\uFEFF]/g, "").trim()
+    const actual = getEditorText(editor)
+      .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
+      .trim()
+
+    if (!expected) return actual.length === 0
+    if (!actual) return false
+
+    const normalizedActual = actual.replace(/\s+/g, " ")
+    const normalizedExpected = expected.replace(/\s+/g, " ")
+    if (normalizedActual === normalizedExpected) return true
+
+    // Quill 多行段落（<p>）在 textContent 读回时会丢失段间换行，补做去空白精确比对
+    return normalizedActual.replace(/ /g, "") === normalizedExpected.replace(/ /g, "")
+  }
+
+  private selectEditorContents(editor: HTMLElement): void {
+    const selection = window.getSelection()
+    if (!selection) return
+
+    const range = document.createRange()
+    range.selectNodeContents(editor)
+    selection.removeAllRanges()
+    selection.addRange(range)
+  }
+
   insertPrompt(content: string): boolean {
-    const editor = this.textarea
+    const editor = this.getTextareaElement()
     if (!editor) return false
 
     if (!editor.isConnected) {
@@ -2507,22 +2617,40 @@ export class GeminiAdapter extends SiteAdapter {
   }
 
   clearTextarea(): void {
-    if (!this.textarea) return
-    if (!this.textarea.isConnected) {
+    const editor = this.getTextareaElement()
+    if (!editor) return
+    if (!editor.isConnected) {
       this.textarea = null
       return
     }
 
-    this.textarea.focus()
-    if (
-      document.activeElement !== this.textarea &&
-      !this.textarea.contains(document.activeElement)
-    ) {
+    editor.focus()
+    if (document.activeElement === editor || editor.contains(document.activeElement)) {
+      try {
+        this.selectEditorContents(editor)
+        document.execCommand("delete", false, undefined)
+      } catch {
+        // execCommand 不可用时走下方 Quill DOM 清空兜底
+      }
+    }
+
+    if (this.hasExpectedEditorContent(editor, "")) {
       return
     }
 
-    document.execCommand("selectAll", false, undefined)
-    document.execCommand("delete", false, undefined)
+    editor.textContent = ""
+    const paragraph = document.createElement("p")
+    paragraph.appendChild(document.createElement("br"))
+    editor.appendChild(paragraph)
+    editor.classList.add("ql-blank")
+    editor.dispatchEvent(
+      new InputEvent("input", {
+        bubbles: true,
+        inputType: "deleteContentBackward",
+        data: null,
+      }),
+    )
+    editor.dispatchEvent(new Event("change", { bubbles: true }))
   }
 
   // ==================== 滚动容器 ====================
@@ -6303,8 +6431,15 @@ export class GeminiAdapter extends SiteAdapter {
 
   isGenerating(): boolean {
     return this.config.generating.existsSelectors.some((selector) => {
-      const element = document.querySelector(selector)
-      return element instanceof HTMLElement && element.offsetParent !== null
+      let matches: NodeListOf<Element>
+      try {
+        matches = document.querySelectorAll(selector)
+      } catch {
+        return false
+      }
+      return Array.from(matches).some(
+        (element) => element instanceof HTMLElement && this.isGeminiControlVisible(element),
+      )
     })
   }
 
@@ -6415,14 +6550,16 @@ export class GeminiAdapter extends SiteAdapter {
       // 更新 colorScheme
       document.body.style.colorScheme = targetMode
 
-      // 触发 storage 事件
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: "Bard-Color-Theme",
-          newValue: themeValue,
-          storageArea: localStorage,
-        }),
-      )
+      // 触发 storage 事件（过渡窗口内延后至动画结束派发，避免宿主框架中途重渲染）
+      runAfterThemeTransition(() => {
+        window.dispatchEvent(
+          new StorageEvent("storage", {
+            key: "Bard-Color-Theme",
+            newValue: themeValue,
+            storageArea: localStorage,
+          }),
+        )
+      }, "storage:Bard-Color-Theme")
 
       return true
     } catch (error) {

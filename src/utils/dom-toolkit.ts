@@ -162,6 +162,74 @@ export const OPHEL_HOVER_WIDTH_RETAIN_LAYER_SELECTOR = [
   ".gh-release-notes-overlay",
 ].join(", ")
 
+export const OPHEL_OWN_UI_SELECTOR = [
+  ".gh-root",
+  ".gh-main-panel",
+  ".gh-queue-panel",
+  ".gh-queue-capsule-anchor",
+  ".gh-queue-capsule",
+  ".gh-dialog-overlay",
+  ".gh-loading-mask",
+  ".gh-quick-quote-popover",
+  ".gh-quick-quote-chip-row",
+  ".gh-toast",
+  `[${OPHEL_INTERACTION_LAYER_ATTR}="true"]`,
+].join(", ")
+
+export const isInsideOphelUi = (element: Element | null): boolean => {
+  if (!element) return false
+  if (element.closest(OPHEL_OWN_UI_SELECTOR)) return true
+
+  if ("assignedSlot" in element && element.assignedSlot instanceof Element) {
+    if (isInsideOphelUi(element.assignedSlot)) return true
+  }
+
+  if (typeof ShadowRoot !== "undefined" && typeof element.getRootNode === "function") {
+    const root = element.getRootNode()
+    if (root instanceof ShadowRoot && root.host instanceof Element) {
+      return isInsideOphelUi(root.host)
+    }
+  }
+
+  return false
+}
+
+export const hasHiddenStyle = (
+  style: Pick<CSSStyleDeclaration, "display" | "visibility" | "opacity">,
+): boolean =>
+  style.display === "none" ||
+  style.visibility === "hidden" ||
+  style.visibility === "collapse" ||
+  Number.parseFloat(style.opacity || "1") <= 0
+
+/**
+ * 沿祖先链（穿透 ShadowRoot 宿主与 slot）检查元素自身或任一祖先是否处于隐藏/透明态。
+ * - 元素自身检查 display: none、visibility: hidden/collapse 与 opacity <= 0（CSS 中 visibility 会自然继承到自身）；
+ * - 祖先链检查不可被后代覆盖的 display: none 与 opacity <= 0，避免误杀父级 visibility: hidden 但自身显式恢复 visibility: visible 的控件。
+ */
+export const isHiddenByAncestorStyle = (element: HTMLElement): boolean => {
+  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+    return false
+  }
+
+  let current: HTMLElement | null = element
+  while (current) {
+    const style = window.getComputedStyle(current)
+    if (current === element) {
+      if (hasHiddenStyle(style)) {
+        return true
+      }
+    } else if (style.display === "none" || Number.parseFloat(style.opacity || "1") <= 0) {
+      return true
+    }
+
+    if (current === document.body || current === document.documentElement) break
+    current = DOMToolkit.getComposedParentElement(current)
+  }
+
+  return false
+}
+
 const hasOphelLayer = (selector: string, roots?: Array<Element | ShadowRoot>): boolean => {
   const queryRoots =
     roots ??
@@ -361,17 +429,32 @@ class SharedObserverManager {
     if (!this.observers.has(rootNode)) {
       const callbacks = new Set<(node: Node, mutation: MutationRecord) => void>()
       const observer = new MutationObserver((mutations) => {
+        if (callbacks.size === 0) return
+        // 契约说明：
+        // 1) 同批新增元素通过 seenNodes 去重，避免多条 MutationRecord 重复触发回调；
+        // 2) 仅当 rootNode 已挂载到文档（rootNode.isConnected === true）时，剪枝已被同帧移除的
+        //    瞬态游离节点（addedNode.isConnected === false）；
+        // 3) 对游离容器（rootNode.isConnected === false）或缺少 isConnected 的测试桩保持全量分发。
+        const pruneDisconnectedNodes = rootNode.isConnected === true
+        const seenNodes = new Set<Node>()
         for (const mutation of mutations) {
           for (const addedNode of mutation.addedNodes) {
-            if (addedNode.nodeType === NODE_TYPES.ELEMENT) {
-              callbacks.forEach((cb) => {
-                try {
-                  cb(addedNode, mutation)
-                } catch (error) {
-                  console.error("[DOMToolkit] Observer callback error:", error)
-                }
-              })
+            if (
+              addedNode.nodeType !== NODE_TYPES.ELEMENT ||
+              (pruneDisconnectedNodes && addedNode.isConnected === false) ||
+              seenNodes.has(addedNode)
+            ) {
+              continue
             }
+            seenNodes.add(addedNode)
+            callbacks.forEach((cb) => {
+              if (pruneDisconnectedNodes && addedNode.isConnected === false) return
+              try {
+                cb(addedNode, mutation)
+              } catch (error) {
+                console.error("[DOMToolkit] Observer callback error:", error)
+              }
+            })
           }
         }
       })
@@ -443,11 +526,11 @@ class DOMToolkitClass {
   getComposedParent(node: Node | null): Node | null {
     if (!node) return null
 
-    if (node instanceof ShadowRoot) {
+    if (typeof ShadowRoot !== "undefined" && node instanceof ShadowRoot) {
       return node.host
     }
 
-    if (node instanceof Element && node.assignedSlot) {
+    if (typeof Element !== "undefined" && node instanceof Element && node.assignedSlot) {
       return node.assignedSlot
     }
 
@@ -456,7 +539,7 @@ class DOMToolkitClass {
     }
 
     const root = node.getRootNode?.()
-    if (root instanceof ShadowRoot) {
+    if (typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot) {
       return root.host
     }
 
@@ -729,6 +812,16 @@ class DOMToolkitClass {
 
     const processed = new WeakSet<Element>()
     let active = true
+    let observerHandle: ReturnType<SharedObserverManager["getSharedObserver"]> | null = null
+    let observerCallback: ((addedNode: Node) => void) | null = null
+
+    const stop = () => {
+      if (!active) return
+      active = false
+      if (observerHandle && observerCallback) {
+        observerHandle.removeCallback(observerCallback)
+      }
+    }
 
     const processNode = (node: Element, isNew: boolean) => {
       if (!active || processed.has(node)) return
@@ -752,32 +845,31 @@ class DOMToolkitClass {
     }) as Element[]
     existing.forEach((node) => processNode(node, false))
 
-    // 监听新元素
-    const observerHandle = this.observerManager.getSharedObserver(parent as Node)
+    if (!active) {
+      return stop
+    }
 
-    const observerCallback = (addedNode: Node) => {
+    // 监听新元素
+    observerHandle = this.observerManager.getSharedObserver(parent as Node)
+
+    observerCallback = (addedNode: Node) => {
       if (!active) return
 
       try {
-        if ((addedNode as Element).matches?.(selector)) {
-          processNode(addedNode as Element, true)
-        }
-
-        if ((addedNode as ParentNode).querySelectorAll) {
-          ;(addedNode as ParentNode)
-            .querySelectorAll(selector)
-            .forEach((node) => processNode(node, true))
+        if (addedNode.nodeType === NODE_TYPES.ELEMENT) {
+          const element = addedNode as Element
+          if (element.matches(selector)) {
+            processNode(element, true)
+          }
+          // 叶节点不可能包含后代元素，直接跳过高开销的 querySelectorAll
+          if (element.childElementCount > 0) {
+            element.querySelectorAll(selector).forEach((node) => processNode(node, true))
+          }
         }
       } catch {}
     }
 
     observerHandle.addCallback(observerCallback)
-
-    const stop = () => {
-      if (!active) return
-      active = false
-      observerHandle.removeCallback(observerCallback)
-    }
 
     return stop
   }

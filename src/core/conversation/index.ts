@@ -11,4 +11,7 @@ export {
   type ConversationSegmentedExportDraft,
   type ConversationSegmentedExportMode,
   type ConversationExportStage,
+  type ConversationFullSyncResult,
+  type ConversationSyncProgress,
+  type ConversationSyncReview,
 } from "./manager"

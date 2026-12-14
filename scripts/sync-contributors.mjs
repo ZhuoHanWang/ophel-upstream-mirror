@@ -4,7 +4,7 @@
  * Fetches contributors from GitHub, syncs .all-contributorsrc, and ensures
  * <!-- ALL-CONTRIBUTORS-LIST:START/END --> markers exist in every README.
  *
- * After this script runs, call `npx all-contributors-cli generate` to
+ * After this script runs, call `npx @all-contributors/cli generate` to
  * render the contributor tables based on .all-contributorsrc.
  *
  * Run via: pnpm contributors:sync
@@ -58,6 +58,12 @@ const readmeConfigs = [
     contributorsTitle: "## 🌟 Contributeurs",
     contributorsIntro:
       "> \u{1F30C} *L'open source est alimenté par les étoiles de sa communauté.*\n>\n> Notre plus profonde gratitude aux personnes remarquables ci-dessous. Vos contributions font briller ce dépôt.",
+  },
+  {
+    file: "docs/readmes/README_it.md",
+    contributorsTitle: "## 🌟 Contributori",
+    contributorsIntro:
+      "> \u{1F30C} *L'open source è alimentato dalle stelle della sua comunità.*\n>\n> La nostra più profonda gratitudine alle straordinarie persone qui sotto. I vostri contributi fanno brillare ancora di più questo repository.",
   },
   {
     file: "docs/readmes/README_ja.md",
@@ -262,7 +268,7 @@ function syncAllContributorsRc(contributors) {
 
 /**
  * Builds the skeleton contributors section (heading + intro + empty markers).
- * The actual table is populated by `npx all-contributors-cli generate`.
+ * The actual table is populated by `npx @all-contributors/cli generate`.
  */
 function buildContributorsSkeleton(config) {
   return (
@@ -338,7 +344,7 @@ async function main() {
   }
 
   console.log(`[contributors] Synced ${contributors.length} contributors to .all-contributorsrc`)
-  console.log(`[contributors] Run 'npx all-contributors-cli generate' to refresh README tables`)
+  console.log(`[contributors] Run 'npx @all-contributors/cli generate' to refresh README tables`)
 }
 
 await main()

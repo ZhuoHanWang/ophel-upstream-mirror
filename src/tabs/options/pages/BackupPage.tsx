@@ -43,6 +43,7 @@ import {
   isValidWebDAVProvider,
   getWebDAVSyncManager,
   type BackupFile,
+  type WebDAVConfigStore,
   type WebDAVProvider,
 } from "~core/webdav-sync"
 import { platform } from "~platform"
@@ -56,7 +57,7 @@ import { useFoldersStore } from "~stores/folders-store"
 import { usePromptChainsStore } from "~stores/prompt-chains-store"
 import { usePromptsStore } from "~stores/prompts-store"
 import { useReadingHistoryStore } from "~stores/reading-history-store"
-import { useSettingsStore } from "~stores/settings-store"
+import { getSettingsState, useSettingsStore } from "~stores/settings-store"
 import { useTagsStore } from "~stores/tags-store"
 import { formatDateTime } from "~utils/format"
 import { getCurrentLocale, t } from "~utils/i18n"
@@ -175,6 +176,26 @@ const getRestoreSuccessMessage = (message: string, missingPermissionOrigins: rea
     ? `${message} ${t("sitePacksPermissionReviewTitle")}`
     : message
 
+// 确认文案中的备份文件名是无空白长标识，单独渲染为等宽数据文本以便核对与断行
+const renderFileNameConfirmMessage = (message: string, fileName: string): React.ReactNode => {
+  const index = message.indexOf(fileName)
+  if (index === -1) return message
+  return (
+    <>
+      {message.slice(0, index)}
+      <span className="gh-dialog-file-name">{fileName}</span>
+      {message.slice(index + fileName.length)}
+    </>
+  )
+}
+
+const WEBDAV_CONFIG_STORE: WebDAVConfigStore = {
+  getConfig: () => getSettingsState().webdav,
+  saveConfig: (webdav) => useSettingsStore.getState().setSettings({ webdav }),
+}
+
+const getBackupWebDAVSyncManager = () => getWebDAVSyncManager(WEBDAV_CONFIG_STORE)
+
 // ==================== 远程备份列表模态框 ====================
 const RemoteBackupModal: React.FC<{
   onClose: () => void
@@ -185,7 +206,7 @@ const RemoteBackupModal: React.FC<{
   const [confirmConfig, setConfirmConfig] = useState<{
     show: boolean
     title: string
-    message: string
+    message: React.ReactNode
     confirmText?: string
     danger?: boolean
     onConfirm: () => void
@@ -199,8 +220,8 @@ const RemoteBackupModal: React.FC<{
   const loadBackups = async () => {
     setLoading(true)
     try {
-      const manager = getWebDAVSyncManager()
-      const files = await manager.getBackupList()
+      const manager = getBackupWebDAVSyncManager()
+      const files = await manager.getBackupList(Infinity)
       setBackups(files)
     } catch (e) {
       showDomToast(t("loadFailed") + ": " + String(e))
@@ -217,14 +238,17 @@ const RemoteBackupModal: React.FC<{
     setConfirmConfig({
       show: true,
       title: t("restore"),
-      message: t("backupRestoreConfirmMsg", { name: file.name }),
+      message: renderFileNameConfirmMessage(
+        t("backupRestoreConfirmMsg", { name: file.name }),
+        file.name,
+      ),
       confirmText: t("restore"),
       danger: true,
       onConfirm: async () => {
         setConfirmConfig((prev) => ({ ...prev, show: false }))
         try {
           setLoading(true)
-          const manager = getWebDAVSyncManager()
+          const manager = getBackupWebDAVSyncManager()
           const result = await manager.download(file.name)
           if (result.success) {
             const missingPermissionOrigins = await notifyRestoreContexts()
@@ -251,14 +275,17 @@ const RemoteBackupModal: React.FC<{
     setConfirmConfig({
       show: true,
       title: t("delete"),
-      message: t("backupDeleteCloudConfirmMsg", { name: file.name }),
+      message: renderFileNameConfirmMessage(
+        t("backupDeleteCloudConfirmMsg", { name: file.name }),
+        file.name,
+      ),
       confirmText: t("delete"),
       danger: true,
       onConfirm: async () => {
         setConfirmConfig((prev) => ({ ...prev, show: false }))
         try {
           setLoading(true)
-          const manager = getWebDAVSyncManager()
+          const manager = getBackupWebDAVSyncManager()
           const result = await manager.deleteFile(file.name)
           if (result.success) {
             showDomToast(t("deleteSuccess"))
@@ -639,7 +666,11 @@ const BackupPage: React.FC<BackupPageProps> = ({ initialTab, onNavigate: _onNavi
     usePromptChainsStore.getState().setChains(getDefaultPromptChains())
     useFoldersStore.setState({ folders: DEFAULT_FOLDERS })
     useTagsStore.setState({ tags: [] })
-    useConversationsStore.setState({ conversations: {}, lastUsedFolderId: "inbox" })
+    useConversationsStore.setState({
+      conversations: {},
+      lastUsedFolderId: "inbox",
+      initialSyncStates: {},
+    })
     useReadingHistoryStore.setState({ history: {}, lastCleanupRun: 0 })
     useBookmarkStore.getState().clearAllBookmarks()
     useClaudeSessionKeysStore.setState({ keys: [], currentKeyId: "" })
@@ -802,7 +833,7 @@ const BackupPage: React.FC<BackupPageProps> = ({ initialTab, onNavigate: _onNavi
 
   const handleTestConnection = () =>
     runWebDAVAction("test", async () => {
-      const manager = getWebDAVSyncManager()
+      const manager = getBackupWebDAVSyncManager()
       await manager.setConfig(webdavForm, false)
 
       // 管理器按失败原因选好 messageKey（认证失败有专属文案），其余失败的文案带 {detail}
@@ -812,7 +843,7 @@ const BackupPage: React.FC<BackupPageProps> = ({ initialTab, onNavigate: _onNavi
 
   const handleUpload = () =>
     runWebDAVAction("upload", async () => {
-      const manager = getWebDAVSyncManager()
+      const manager = getBackupWebDAVSyncManager()
       await manager.setConfig(webdavForm, false)
 
       const res = await manager.upload()
@@ -821,7 +852,7 @@ const BackupPage: React.FC<BackupPageProps> = ({ initialTab, onNavigate: _onNavi
 
   const handleOpenRestore = () =>
     runWebDAVAction("restore", async () => {
-      const manager = getWebDAVSyncManager()
+      const manager = getBackupWebDAVSyncManager()
       await manager.setConfig(webdavForm, false)
       setShowRemoteBackups(true)
     })

@@ -24,7 +24,6 @@ interface GeminiEnterpriseSiteSelectors extends SitePackSelectors {
   chatContent: string[]
   userQuery: string
   assistantResponse: string
-  newChatButton: string[]
   stopButton: string[]
   scrollContainer: string[]
   sidebarScrollContainer: string
@@ -80,7 +79,7 @@ export interface GeminiEnterpriseSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const GEMINI_ENTERPRISE_CONFIG_VERSION = 3
+export const GEMINI_ENTERPRISE_CONFIG_VERSION = 5
 
 const createGeminiEnterpriseConfig = (): GeminiEnterpriseSiteConfig => {
   const conversationItem = ".conversation"
@@ -132,10 +131,12 @@ const createGeminiEnterpriseConfig = (): GeminiEnterpriseSiteConfig => {
         'textarea:not([type="search"])',
       ],
       submitButton: [
+        `${inputArea} button[aria-label*="Submit"]`,
+        `${inputArea} button[aria-label*="提交"]`,
+        `${inputArea} button[aria-label*="发送"]`,
+        `${inputArea} button[aria-label*="Send"]`,
         'button[aria-label*="Submit"]',
         'button[aria-label*="提交"]',
-        'button[aria-label*="发送"]',
-        'button[aria-label*="Send"]',
         ".send-button",
         '[data-testid*="send"]',
       ],
@@ -149,11 +150,6 @@ const createGeminiEnterpriseConfig = (): GeminiEnterpriseSiteConfig => {
       ],
       userQuery,
       assistantResponse,
-      newChatButton: [
-        ".chat-button.list-item",
-        'button[aria-label="New chat"]',
-        'button[aria-label="新对话"]',
-      ],
       stopButton: [...stopButton],
       scrollContainer: [".chat-mode-scroller"],
       sidebarScrollContainer: ".conversation-list",
@@ -164,7 +160,6 @@ const createGeminiEnterpriseConfig = (): GeminiEnterpriseSiteConfig => {
       idFrom: { attr: "id", regex: "^menu-(\\d+)$" },
       titleSelector: conversationTitle,
       urlTemplate: "/session/{id}",
-      navigationStrategy: "click-item",
       shadow: true,
     },
     generating: {

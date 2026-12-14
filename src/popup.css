@@ -9,6 +9,9 @@
   --popup-card-bg: #f9fafb;
   --popup-success: #10b981;
   --popup-warning: #f59e0b;
+  /* 桥接给 dom-tooltip.ts 注入的全局 Tooltip 样式，保证 Popup 深浅色模式自动反色高对比 */
+  --gh-bg: var(--popup-bg);
+  --gh-text: var(--popup-text);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -36,6 +39,7 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   background: var(--popup-bg);
   color: var(--popup-text);
+  /* 桌面扩展 Popup 需显式定宽，避免 100vw 与 Chromium 自动测宽循环依赖导致塌缩 */
   width: 320px;
   min-height: 200px;
   max-height: 600px;
@@ -506,6 +510,7 @@ button.popup-site-entry-pill:focus-visible {
   justify-content: center;
   gap: 4px;
   padding: 8px 4px;
+  min-width: 0;
   background: var(--popup-card-bg);
   border: 1px solid transparent;
   border-radius: 12px;
@@ -863,34 +868,50 @@ button.popup-site-entry-pill:focus-visible {
   opacity: 1;
 }
 
-/* ============= Tooltip Styles ============= */
-.ophel-tooltip {
-  /* Universal Dark Theme */
-  background-color: rgba(24, 24, 28, 0.94);
-  color: #ffffff;
-  padding: 4px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  line-height: 1.35;
-  /* Maximum z-index to escape any stacking context */
-  z-index: 2147483647;
-  pointer-events: none; /* Don't block mouse */
-  white-space: pre-wrap;
-  word-wrap: break-word;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(6px);
-  /* Animation */
-  animation: tooltip-fade-in 0.12s ease-out;
+/* 主要输入为触控的设备（手机 / Pad）：自适应面板宽高并保留 320px 最小宽兜底 */
+@media (hover: none) and (pointer: coarse) {
+  body {
+    width: 100%;
+    min-width: 320px;
+    max-width: 420px;
+    margin: 0 auto;
+    max-height: 100dvh;
+  }
+
+  .popup-container {
+    max-height: 100dvh;
+  }
 }
 
-@keyframes tooltip-fade-in {
-  from {
-    opacity: 0;
-    transform: scale(0.96);
+/* 不支持悬停的设备：取消仅 hover 可见的入口 */
+@media (hover: none) {
+  .popup-prompt-copy {
+    opacity: 0.85;
   }
-  to {
-    opacity: 1;
-    transform: scale(1);
+}
+
+/* 粗指针设备：放大交互控件触控热区 */
+@media (pointer: coarse) {
+  .popup-action-btn,
+  .popup-prompt-item,
+  .popup-site-entry-item {
+    min-height: 44px;
+  }
+
+  .popup-site-link {
+    min-height: 54px;
+  }
+
+  .popup-settings-btn {
+    min-width: 40px;
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .popup-action-pill.icon-only {
+    width: 34px;
+    height: 34px;
   }
 }

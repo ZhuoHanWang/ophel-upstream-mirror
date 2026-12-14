@@ -4,7 +4,7 @@
 
 ---
 
-## 📋 目录
+## 目录
 
 1. [Plasmo CSUI Shadow DOM 样式隔离](#1-plasmo-csui-shadow-dom-样式隔离)
 2. [Plasmo Shadow DOM 样式注入顺序与 CSS 优先级冲突](#2-plasmo-shadow-dom-样式注入顺序与-css-优先级冲突)
@@ -17,9 +17,12 @@
 9. [操作其他设置后主题意外重置为默认值](#9-操作其他设置后主题意外重置为默认值)
 10. [阅读记录恢复异常与性能优化排查](#10-阅读记录恢复异常与性能优化排查)
 11. [首次安装对话同步不全问题](#11-首次安装对话同步不全问题)
-12. [ChatGPT 面板被 React Hydration 清除](#12-chatgpt-面板被-react-hydration-清除)
-13. [onRehydrateStorage 回调中 Store 变量未初始化](#13-onrehydratestorage-回调中-store-变量未初始化)
-14. [SitePack 跨浏览器动态注册与 userscript 管理器回归](#14-sitepack-跨浏览器动态注册与-userscript-管理器回归)
+12. [边缘吸附 Peeking 状态下输入时面板自动隐藏](#12-边缘吸附-peeking-状态下输入时面板自动隐藏)
+13. [ChatGPT 面板被 React Hydration 清除](#13-chatgpt-面板被-react-hydration-清除)
+14. [Grok 页面输入框焦点被强制抢占](#14-grok-页面输入框焦点被强制抢占)
+15. [油猴脚本设置持久化失效：异步 Hydration 竞态问题](#15-油猴脚本设置持久化失效异步-hydration-竞态问题)
+16. [onRehydrateStorage 回调中 Store 变量未初始化](#16-onrehydratestorage-回调中-store-变量未初始化)
+17. [SitePack 跨浏览器动态注册与 userscript 管理器回归](#17-sitepack-跨浏览器动态注册与-userscript-管理器回归)
 
 ---
 
@@ -70,7 +73,7 @@ Shadow DOM 的样式隔离机制：
 
 - Shadow DOM 内部的元素只能被 Shadow DOM 内部的样式影响
 - 外部样式表（包括通过 `import` 导入的 CSS 模块）无法穿透 Shadow DOM 边界
-- 只有通过 `getStyle()` 函数返回的样式才会被 Plasmo 注入到 Shadow DOM 内
+- 首屏样式通过 `getStyle()` 返回；非首屏大块样式通过 `~utils/panel-lazy-styles` 以 Shadow DOM `<link>` 延迟注入
 
 ```
 样式注入流程：
@@ -86,43 +89,28 @@ Shadow DOM 的样式隔离机制：
 
 ### 修复方案
 
-在 `ui-entry.tsx` 中添加 `conversations.css` 的导入，并合并到 `getStyle()` 返回的样式中：
+当前实现把 `style.css` 和 `conversations.css` 同步放进 `getStyle()`，保证对话 Tab 被设为首个标签时也不会闪过无样式内容；设置、发布说明等非首屏样式使用独立 CSS 资源，并通过 `~utils/panel-lazy-styles` 注入 Shadow Root：
 
 ```tsx
 import cssText from "data-text:~style.css"
 import conversationsCssText from "data-text:~styles/conversations.css"
-import type { PlasmoCSConfig } from "plasmo"
-import React from "react"
+import settingsCssUrl from "url:~styles/settings.css"
+import { registerPanelLazyStyles } from "~utils/panel-lazy-styles"
 
-import { App } from "~components/App"
-
-export const config: PlasmoCSConfig = {
-  matches: [
-    "https://gemini.google.com/*",
-    "https://business.gemini.google/*",
-    // ... other matches
-  ],
-}
+registerPanelLazyStyles({ settings: settingsCssUrl })
 
 export const getStyle = () => {
   const style = document.createElement("style")
-  // 合并所有 CSS 样式
   style.textContent = cssText + "\n" + conversationsCssText
   return style
 }
-
-const PlasmoApp = () => {
-  return <App />
-}
-
-export default PlasmoApp
 ```
 
 关键变化：
 
-1. 使用 `data-text:` 前缀导入 CSS 文件为文本
-2. 在 `getStyle()` 中将多个 CSS 文本合并
-3. 返回包含所有样式的 `<style>` 元素
+1. 首屏必需样式使用 `data-text:` + `getStyle()`
+2. 非首屏大块样式使用 `url:` 独立产出，并注册到 `panel-lazy-styles`
+3. 懒加载 `<link>` 必须插在 `#gh-theme-vars` 之前
 
 ### 经验总结
 
@@ -130,27 +118,20 @@ export default PlasmoApp
 | ------------------------- | --------------------------------------------------------------------- |
 | **Shadow DOM 样式隔离**   | Plasmo CSUI 使用 Shadow DOM，普通 CSS import 无法穿透 Shadow DOM 边界 |
 | **data-text: 导入方式**   | Plasmo 提供 `data-text:` 前缀将文件内容作为字符串导入，用于样式注入   |
-| **getStyle() 是关键入口** | 所有需要在 CSUI 中生效的样式都必须通过 `getStyle()` 返回              |
-| **多个 CSS 文件合并**     | 可以导入多个 CSS 文件并在 `getStyle()` 中拼接，保持样式文件的模块化   |
+| **Shadow 注入链路**       | 首屏用 `getStyle()`，非首屏用 `panel-lazy-styles` 的 `<link>`          |
+| **避免入口膨胀**          | 只在特定界面使用的大块 CSS 不应回填到 `data-text:` 入口字符串          |
 
 ### 扩展：添加新的样式文件
 
-如果将来需要添加更多样式文件（如 `prompts.css`、`outline.css` 等），遵循相同模式：
+新增样式时先判断首屏是否必需：
 
 ```tsx
-import cssText from "data-text:~style.css"
-import conversationsCssText from "data-text:~styles/conversations.css"
-import promptsCssText from "data-text:~styles/prompts.css" // 新增
+// 首屏必需：同步注入
+import promptsCss from "data-text:~styles/prompts.css"
 
-export const getStyle = () => {
-  const style = document.createElement("style")
-  style.textContent = [
-    cssText,
-    conversationsCssText,
-    promptsCssText, // 新增
-  ].join("\n")
-  return style
-}
+// 只在特定界面使用：独立资源 + 延迟加载
+import promptsCssUrl from "url:~styles/prompts.css"
+registerPanelLazyStyles({ prompts: promptsCssUrl })
 ```
 
 ---
@@ -1651,7 +1632,7 @@ async init() {
 
 ---
 
-## 11. 边缘吸附 Peeking 状态下输入时面板自动隐藏
+## 12. 边缘吸附 Peeking 状态下输入时面板自动隐藏
 
 **日期**: 2026-01-11
 
@@ -1826,7 +1807,7 @@ onMouseLeave={() => {
 
 ---
 
-## 12. ChatGPT 面板被 React Hydration 清除
+## 13. ChatGPT 面板被 React Hydration 清除
 
 **日期**: 2026-01-11
 
@@ -1920,7 +1901,7 @@ export const mountShadowHost: PlasmoMountShadowHost = ({ shadowHost }) => {
 
 ---
 
-## 13. Grok 页面输入框焦点被强制抢占
+## 14. Grok 页面输入框焦点被强制抢占
 
 **日期**: 2026-01-12
 
@@ -2099,7 +2080,7 @@ const containerRef = useRef<HTMLDivElement>(null)
 
 ---
 
-## 13. 油猴脚本设置持久化失效：异步 Hydration 竞态问题
+## 15. 油猴脚本设置持久化失效：异步 Hydration 竞态问题
 
 **日期**: 2026-01-22
 
@@ -2220,7 +2201,7 @@ const userscriptStorageAdapter: StateStorage = {
 
 ---
 
-## 13. onRehydrateStorage 回调中 Store 变量未初始化
+## 16. onRehydrateStorage 回调中 Store 变量未初始化
 
 **日期**: 2026-04-20
 
@@ -2366,7 +2347,7 @@ runWithoutPersist(() => {
 
 ---
 
-## 14. SitePack 跨浏览器动态注册与 userscript 管理器回归
+## 17. SitePack 跨浏览器动态注册与 userscript 管理器回归
 
 **日期**: 2026-07-29
 

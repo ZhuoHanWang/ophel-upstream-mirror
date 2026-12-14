@@ -18,13 +18,13 @@ interface AIStudioSiteSelectors extends SitePackSelectors {
   chatContent: string[]
   userQuery: string
   assistantResponse: string
-  newChatButton: string[]
   stopButton: string[]
   scrollContainer: string[]
   sidebarScrollContainer: string
 }
 
 type AIStudioPrivateSelectors = SitePrivateSelectors & {
+  accountIdentity: string
   scrollbarButton: string
   activeScrollbarButton: string
   pageHeading: string
@@ -110,7 +110,7 @@ export interface AIStudioSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const AISTUDIO_CONFIG_VERSION = 5
+export const AISTUDIO_CONFIG_VERSION = 6
 
 const createAIStudioConfig = (): AIStudioSiteConfig => {
   const turn = "ms-chat-turn"
@@ -136,7 +136,7 @@ const createAIStudioConfig = (): AIStudioSiteConfig => {
   return {
     capabilities: [...BUILTIN_FEATURE_CAPABILITIES[SITE_IDS.AISTUDIO]],
     // virtualOutlineFill：长对话虚拟滚动，离屏轮次的回答标题由
-    // ResolveDriveResource 接口回填（见 docs/developer/aistudio-api-outline-plan.md）
+    // ResolveDriveResource 接口回填
     // apiFirstExport：ResolveDriveResource 接口可导出全量历史，不依赖 DOM 历史
     // 预加载；接口失败时的 DOM 回退遍历全部 turn 自行 scrollIntoView，无需补预加载
     traits: { historyLazyLoad: false, virtualOutlineFill: true, apiFirstExport: true },
@@ -157,11 +157,6 @@ const createAIStudioConfig = (): AIStudioSiteConfig => {
       chatContent: [".chat-turn-container", '[class*="message"]', '[class*="response"]'],
       userQuery,
       assistantResponse,
-      newChatButton: [
-        'button[iconname="add"]',
-        'button[data-test-clear="outside"]',
-        'button .material-symbols-outlined[aria-hidden="true"]',
-      ],
       stopButton: [
         "ms-stop-button",
         'button:has(mat-icon[fonticon="stop"])',
@@ -182,7 +177,6 @@ const createAIStudioConfig = (): AIStudioSiteConfig => {
       itemSelector: libraryConversationLink,
       idFrom: { attr: "href", regex: "/prompts/([^/?#]+)" },
       urlTemplate: "/prompts/{id}",
-      navigationStrategy: "click-item",
       shadow: false,
     },
     generating: {
@@ -233,6 +227,8 @@ const createAIStudioConfig = (): AIStudioSiteConfig => {
     quickQuote: "disabled",
     supportsHostThemeSync: true,
     sitePrivateSelectors: {
+      // 顶部账号切换器里的邮箱文本，作为多账号隔离标识
+      accountIdentity: ".account-switcher-text",
       scrollbarButton: [
         "ms-items-scrollbar button[aria-controls]",
         "ms-items-scrollbar button[data-test-item-id]",

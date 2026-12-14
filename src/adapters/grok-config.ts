@@ -24,7 +24,6 @@ interface GrokSiteSelectors extends SitePackSelectors {
   chatContent: string[]
   userQuery: string
   assistantResponse: string
-  newChatButton: string[]
   stopButton: string[]
 }
 
@@ -36,21 +35,14 @@ type GrokPrivateSelectors = SitePrivateSelectors & {
   viewAllButton: string
   cmdkList: string
   cmdkItem: string
-  cmdkConversationItem: string
-  cmdkTitle: string
-  cmdkActiveIndicator: string
-  cmdkGroup: string
-  sidebarGroup: string
   sidebarMenuButton: string
   sidebarMenuItem: string
-  sidebarMenu: string
-  sidebarIcon: string
-  sidebarTrigger: string
   actionDialog: string
   cmdkRoot: string
   actionIconNodes: string
   conversationTitle: string
   messageBubble: string
+  userMessageActions: string
   responseMarkdown: string
   responseRoot: string
   exportDecoration: string
@@ -80,10 +72,11 @@ export interface GrokSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const GROK_CONFIG_VERSION = 7
+export const GROK_CONFIG_VERSION = 9
 
 const createGrokConfig = (): GrokSiteConfig => {
-  const sidebarScrollContainer = '[data-sidebar="content"]'
+  const sidebarScrollContainer =
+    '#app-sidebar [data-slot="sidebar-scrollport"], [data-sidebar="content"]'
   const conversationItem = 'a[href^="/c/"], a[href^="https://grok.com/c/"]'
   const cmdkItem = "[cmdk-item]"
   const messageBubble = ".message-bubble"
@@ -126,13 +119,6 @@ const createGrokConfig = (): GrokSiteConfig => {
       chatContent: ['[class*="prose"]', '[dir="ltr"]'],
       userQuery,
       assistantResponse,
-      newChatButton: [
-        '[data-testid="new-chat"]',
-        'a[href="/"]',
-        '[data-sidebar="header"] a',
-        'button[aria-label*="新"]',
-        'button[aria-label*="New"]',
-      ],
       stopButton,
     },
     input: { mode: "contenteditable", submitKey: "Enter" },
@@ -172,7 +158,8 @@ const createGrokConfig = (): GrokSiteConfig => {
       { selector: inlineContentWidth, property: "--content-max-width" },
     ],
     zenMode: {
-      hide: [".text-sidebar-foreground", '[data-sidebar="sidebar"]'],
+      // 新版侧边栏是 aside#app-sidebar（data-sidebar 属性已移除）；旧选择器留作兼容
+      hide: ["aside#app-sidebar", '[data-sidebar="sidebar"]', ".text-sidebar-foreground"],
     },
     quickQuote: "native",
     sitePrivateSelectors: {
@@ -191,21 +178,15 @@ const createGrokConfig = (): GrokSiteConfig => {
       viewAllButton: "button.w-full.justify-start.text-xs.text-secondary.font-semibold",
       cmdkList: '[cmdk-list-sizer=""], [cmdk-list]',
       cmdkItem,
-      cmdkConversationItem: `${cmdkItem}[data-value^="conversation:"]`,
-      cmdkTitle: "span.truncate",
-      cmdkActiveIndicator: '[class*="border-border-l2"]',
-      cmdkGroup: "[cmdk-group]",
-      sidebarGroup: '[data-sidebar="group"]',
       sidebarMenuButton: '[data-sidebar="menu-button"]',
       sidebarMenuItem: '[data-sidebar="menu-item"]',
-      sidebarMenu: '[data-sidebar="menu"]',
-      sidebarIcon: '[data-sidebar="icon"] svg',
-      sidebarTrigger: 'button[data-sidebar="trigger"]',
       actionDialog: '[role="dialog"]',
       cmdkRoot: "[cmdk-root]",
       actionIconNodes: "svg, path, use, [data-icon], [class*='icon'], [aria-label]",
-      conversationTitle: ".conversation-title",
+      // 新版会话标题在 data-testid="conversation-title" 容器内；旧类名留作兼容
+      conversationTitle: '[data-testid="conversation-title"], .conversation-title',
       messageBubble,
+      userMessageActions: '[data-testid="user-message-actions"]',
       responseMarkdown,
       responseRoot: '[id^="response-"]',
       exportDecoration: 'button, [role="button"], svg, [aria-hidden="true"]',

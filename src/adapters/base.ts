@@ -8,9 +8,11 @@ import type { CompletionSnapshot } from "~core/completion-tracker"
 import type { MarkdownFixerConfig } from "~core/markdown-fixer"
 import { isBuiltinSiteId } from "~constants/defaults"
 import { extractConversationTitleFromDocumentTitle } from "~utils/conversation-title"
-import { DOMToolkit } from "~utils/dom-toolkit"
+import { loadConversationList } from "~utils/conversation-list-loader"
+import { DOMToolkit, isInsideOphelUi } from "~utils/dom-toolkit"
 import { createExportAssetCollector, type ExportAssetCollector } from "~utils/export-assets"
 import type { ExportBundle, ExportFormat, ExportMessage } from "~utils/exporter"
+import type { LoadHistoryOptions, LoadHistoryResult } from "~utils/history-loader"
 import { t } from "~utils/i18n"
 import { createSiteInstanceKey, isMultiHostBuiltinSite } from "~utils/site-identity"
 import type { ExportPackaging } from "~utils/storage"
@@ -60,6 +62,13 @@ export interface ConversationInfo {
   cid?: string
 }
 
+export interface ConversationLoadOptions {
+  signal?: AbortSignal
+  onProgress?: (items: ConversationInfo[]) => void
+  readyTimeoutMs?: number
+  onNavigation?: (url: string) => void
+}
+
 export interface ConversationDeleteTarget {
   id: string
   title?: string
@@ -105,6 +114,8 @@ export interface ExportConfig {
   assistantResponseSelector: string
   turnSelector: string | null
   useShadowDOM: boolean
+  /** 导出前在助手回复克隆节点中移除的干扰元素选择器（如底部操作栏、隐藏提示等） */
+  excludeSelectors?: string[]
 }
 
 export interface ExportLifecycleContext {
@@ -149,6 +160,12 @@ export interface ConversationObserverConfig {
   getTitleElement: (el: Element) => Element | null
 }
 
+export interface UserQueryEnhanceResult {
+  enhanced: boolean
+  needsMath?: boolean
+  needsCodeCopy?: boolean
+}
+
 export interface AnchorData {
   type: "selector" | "index" | "virtual-row"
   selector?: string
@@ -167,6 +184,11 @@ export interface FormulaCopySource {
   latex?: string
   mathml?: string
   isBlock?: boolean
+}
+
+export interface TableCopyTarget {
+  container: HTMLElement
+  getRows: () => HTMLTableRowElement[]
 }
 
 export interface ZenModeStyleRule {
@@ -408,19 +430,19 @@ function resolveAssistantMermaidBlockElement(candidate: HTMLElement): HTMLElemen
   return candidate
 }
 
+export const ASSISTANT_MERMAID_CODE_BLOCK_SELECTOR =
+  "code-block, ms-code-block, pre, pre code, [data-language], [data-test-language], [data-test-id='code-content'], .cm-content, #code-block-viewer"
+
 export function findAssistantMermaidBlocks(
   root: ParentNode,
   shadow = false,
 ): AssistantMermaidBlock[] {
   const candidates =
-    (DOMToolkit.query(
-      "code-block, ms-code-block, pre, pre code, [data-language], [data-test-language], [data-test-id='code-content'], .cm-content, #code-block-viewer",
-      {
-        parent: root as Node,
-        all: true,
-        shadow,
-      },
-    ) as Element[]) || []
+    (DOMToolkit.query(ASSISTANT_MERMAID_CODE_BLOCK_SELECTOR, {
+      parent: root as Node,
+      all: true,
+      shadow,
+    }) as Element[]) || []
 
   const seen = new Set<HTMLElement>()
   const blocks: AssistantMermaidBlock[] = []
@@ -521,6 +543,10 @@ export abstract class SiteAdapter {
     return true
   }
 
+  getTableCopyTarget(_table: HTMLTableElement): TableCopyTarget | null {
+    return null
+  }
+
   // ==================== 对话相关 ====================
 
   /** 获取当前对话 ID */
@@ -567,9 +593,15 @@ export abstract class SiteAdapter {
    * 不使用 DOMToolkit 缓存，避免路由切换后读到残留的命中元素。
    */
   hasUserMessagesInDom(): boolean {
+    return Boolean(this.getFirstUserMessageElement())
+  }
+
+  /** 首个用户消息节点（不走缓存，保证路由切换后读到的是当前 DOM） */
+  protected getFirstUserMessageElement(): Element | null {
     const selector = this.getUserQuerySelector()
-    if (!selector) return false
-    return Boolean(DOMToolkit.query(selector, { shadow: this.usesShadowDOM(), useCache: false }))
+    if (!selector) return null
+    const found = DOMToolkit.query(selector, { shadow: this.usesShadowDOM(), useCache: false })
+    return found && !Array.isArray(found) ? found : null
   }
 
   /**
@@ -607,22 +639,28 @@ export abstract class SiteAdapter {
   }
 
   /**
-   * 获取当前团队 ID（用于对话隔离）
-   * 仅在支持多团队的站点（如 Gemini Enterprise）中实现
-   * @returns 团队 ID 或 null（无团队/默认团队）
+   * 获取当前账号/团队 ID（用于对话隔离）。
+   * undefined 表示身份尚未就绪；null 表示无需账号隔离，不必等待身份。
    */
-  getCurrentCid(): string | null {
+  getCurrentCid(): string | null | undefined {
     return null
+  }
+
+  /**
+   * 旧版 cid 数据源的值，仅在 cid 取数口径发生过变更的站点实现（如 ChatGPT）。
+   * 用于识别存量对话；旧值可能与新值重合，迁移时还需检查记录的归属版本。
+   */
+  getLegacyCid(): string | null {
+    return null
+  }
+
+  getConversationSyncContext(): string {
+    return JSON.stringify([this.getSiteInstanceKey(), this.getCurrentCid() || ""])
   }
 
   /** 获取侧边栏对话列表 */
   getConversationList(): ConversationInfo[] {
     return []
-  }
-
-  /** 获取已加载的对话数量，用于判断滚动加载是否稳定 */
-  protected getLoadedConversationCount(): number {
-    return this.getConversationList().length
   }
 
   /** 获取当前页面对话的基础元数据 */
@@ -738,40 +776,12 @@ export abstract class SiteAdapter {
     return results
   }
 
-  async loadAllConversations(): Promise<boolean | void> {
-    const container = this.getSidebarScrollContainer()
-    if (!container) return false
-
-    let lastCount = this.getLoadedConversationCount()
-    let lastScrollHeight = container.scrollHeight
-    let stableRounds = 0
-    const maxStableRounds = 4
-    const maxRounds = 40
-    const waitMs = 800
-
-    for (let round = 0; round < maxRounds; round++) {
-      container.scrollTop = container.scrollHeight
-      container.dispatchEvent(new Event("scroll", { bubbles: true }))
-      await new Promise((r) => setTimeout(r, waitMs))
-
-      const currentCount = this.getLoadedConversationCount()
-      const currentScrollHeight = container.scrollHeight
-      const hasProgress = currentCount > lastCount || currentScrollHeight > lastScrollHeight
-
-      if (hasProgress) {
-        lastCount = Math.max(lastCount, currentCount)
-        lastScrollHeight = Math.max(lastScrollHeight, currentScrollHeight)
-        stableRounds = 0
-      } else {
-        stableRounds++
-      }
-
-      if (stableRounds >= maxStableRounds) {
-        return true
-      }
-    }
-
-    return false
+  async loadAllConversations(options: ConversationLoadOptions = {}): Promise<boolean> {
+    return loadConversationList({
+      ...options,
+      getContainer: () => this.getSidebarScrollContainer(),
+      readList: () => this.getConversationList(),
+    })
   }
 
   // ==================== 生成状态检测 ====================
@@ -875,6 +885,38 @@ export abstract class SiteAdapter {
   }
 
   /**
+   * 宿主页持久化主题偏好所使用的 Cookie 名称（如 ChatGPT 的 codex_appearance_theme、
+   * Perplexity 的 colorScheme）。返回 null 表示不使用 Cookie 存储主题偏好。
+   */
+  getHostThemeCookieName(): string | null {
+    return null
+  }
+
+  /**
+   * 清理站点适配器为宿主页主题同步挂接的额外观察器或守卫（停用、切换适配器或卸载时调用）。
+   */
+  cleanupHostThemeSync(): void {
+    // 默认无额外资源需要清理
+  }
+
+  /**
+   * 恢复宿主页主题监听时按需重连站点的额外主题守卫（如从隐藏路径返回）。
+   */
+  resumeHostThemeSync(): void {
+    // 默认无额外守卫需要恢复
+  }
+
+  /**
+   * 宿主页主题切换的视觉同步策略：
+   * - "sync"：toggleTheme() 调用返回前已同步完成宿主页 DOM 换肤（默认）
+   * - "event"：依赖 StorageEvent 等由宿主在当前帧/微任务异步更新 DOM（如 Yuanbao）
+   * - "async-ui"：通过模拟点击原生菜单等长耗时异步 UI 流程换肤（如 Gemini Enterprise / ChatGLM）
+   */
+  getThemeTransitionMode(): "sync" | "event" | "async-ui" {
+    return "sync"
+  }
+
+  /**
    * 返回站点原生主题覆盖 CSS。
    * 默认不提供，子类可按需覆盖。
    */
@@ -971,11 +1013,36 @@ export abstract class SiteAdapter {
   }
 
   /**
-   * 精准查找提交按钮
-   * 当站点存在多个相邻 icon button，且仅靠通用选择器/距离判断容易误判时使用
+   * 精准查找提交按钮。
+   * - 返回 `undefined`：子类未接管，调用方回退到通用 `getSubmitButtonSelectors()` 查找。
+   * - 返回 `HTMLElement`：使用适配器返回的提交按钮。
+   * - 返回 `null`：适配器已接管但当前无可用或禁止提交（如生成中/停止态/动画隐藏），禁止回退通用选择器。
    */
-  findSubmitButton(_editor: HTMLElement | null): HTMLElement | null {
-    return null
+  findSubmitButton(_editor: HTMLElement | null): HTMLElement | null | undefined {
+    return undefined
+  }
+
+  /**
+   * 判断提交按钮当前是否处于禁用态。
+   * 子类可覆盖以补充自定义按钮宿主（如 Web Component 包装层）上的禁用状态。
+   */
+  isSubmitButtonDisabled(submitButton: HTMLElement): boolean {
+    const disableableElement = submitButton as HTMLElement & { disabled?: boolean }
+    return (
+      disableableElement.disabled === true ||
+      submitButton.hasAttribute("disabled") ||
+      submitButton.getAttribute("aria-disabled") === "true" ||
+      submitButton.getAttribute("data-disabled") === "true"
+    )
+  }
+
+  /**
+   * 触发提交按钮点击（默认直接调用原生 click()）。
+   * 子类可覆盖以隔离站点特异的同步提交副作用（如 ChatGPT Home composer
+   * 同步 click() 后会额外触发原生 form submit 导致重复提交）。
+   */
+  clickSubmitButton(submitButton: HTMLElement): void {
+    submitButton.click()
   }
 
   /**
@@ -999,20 +1066,53 @@ export abstract class SiteAdapter {
         }
       }
     }
+    this.textarea = null
     return null
+  }
+
+  /**
+   * 判断输入框元素当前是否可见。
+   * 常规可见元素优先走 offsetParent 快速路径（兼容 Shadow DOM 与仅 mock offsetParent 的测试环境）；
+   * position: fixed 元素在部分浏览器中即使可见 offsetParent 也为 null，仅此时按需回退计算样式与尺寸，
+   * 同时排除 display: none / visibility: hidden / 0x0 隐藏保留节点（如 ChatGPT App-Shell）。
+   */
+  protected isTextareaVisible(element: HTMLElement): boolean {
+    if (element.offsetParent !== null) return true
+    if (!element.isConnected) return false
+
+    if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+      return false
+    }
+
+    const style = window.getComputedStyle(element)
+    if (
+      style.position !== "fixed" ||
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      style.visibility === "collapse"
+    ) {
+      return false
+    }
+
+    if (typeof element.getBoundingClientRect !== "function") {
+      return true
+    }
+
+    const rect = element.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0
   }
 
   /** 验证输入框是否有效 */
   isValidTextarea(element: HTMLElement): boolean {
-    // 排除扩展自身的 UI 元素（队列 overlay、面板等）
-    if (element.closest(".gh-main-panel") || element.closest(".gh-queue-panel")) return false
+    // 排除扩展自身的 UI 元素（面板、队列 overlay、弹窗层等）
+    if (isInsideOphelUi(element)) return false
     if (
       Array.from(element.classList).some(
         (cls) => cls.startsWith("gh-queue-") || cls.startsWith("gh-"),
       )
     )
       return false
-    return element.offsetParent !== null
+    return this.isTextareaVisible(element)
   }
 
   /** 清空输入框；异步实现返回校验结果，既有同步实现保持 void 契约。 */
@@ -1032,10 +1132,12 @@ export abstract class SiteAdapter {
 
   /** 获取输入框元素（用于外部获取输入框位置） */
   getTextareaElement(): HTMLElement | null {
-    // 如果已缓存的输入框仍然有效，直接返回
-    if (this.textarea && this.textarea.isConnected) {
+    // 如果已缓存的输入框仍然连接且有效可见，直接返回；
+    // 避免在 ChatGPT App-Shell 等保留 0x0 隐藏旧路由节点的页面中返回失效输入框
+    if (this.textarea && this.textarea.isConnected && this.isValidTextarea(this.textarea)) {
       return this.textarea
     }
+    this.textarea = null
     // 否则重新查找
     return this.findTextarea()
   }
@@ -1079,6 +1181,13 @@ export abstract class SiteAdapter {
   }
 
   /**
+   * 程序化滚动之前的站点级准备钩子（默认无需处理）。
+   * 适用于带有自研阅读位置保持器（如 Kimi 的 v-auto-scroll preserveReadingPosition）的站点：
+   * 滚动前同步派发轻量手势事件以挂起站点的阅读位置回拉，避免程序化跳转后被拉回原位。
+   */
+  prepareProgrammaticScroll(_container: HTMLElement): void {}
+
+  /**
    * 程序化去顶部之前的站点级准备钩子（默认无需处理）。
    * 豆包等站点在「用户尚未真实滚动」时保持吸底/初始定位，会把程序化跳顶
    * 拉回底部；子类可在此补一个合成手势（如 wheel）让站点解除该状态。
@@ -1104,6 +1213,9 @@ export abstract class SiteAdapter {
   needsHistoryLazyLoad(): boolean {
     return this.getSiteTraits().historyLazyLoad ?? true
   }
+
+  /** 同时需要服务端翻页和虚拟窗口定位的站点可以接管去顶部。 */
+  loadVirtualHistory?(options: LoadHistoryOptions): Promise<LoadHistoryResult>
 
   /**
    * 本次导出能否跳过 DOM 历史预加载（滚顶等收敛）。
@@ -1414,6 +1526,14 @@ export abstract class SiteAdapter {
   }
 
   /**
+   * 可选的增量原地增强扩展点（例如 Claude 保留已渲染块、仅升级未渲染 <p>）。
+   * 返回 null 表示使用标准 extractUserQueryMarkdown + replaceUserQueryContent 管线。
+   */
+  enhanceUserQueryElement(_element: Element): UserQueryEnhanceResult | null {
+    return null
+  }
+
+  /**
    * 将渲染后的 HTML 替换到用户提问元素中
    * 子类可重写以处理特殊的 DOM 结构
    * @returns 是否成功替换
@@ -1485,7 +1605,7 @@ export abstract class SiteAdapter {
   /**
    * 大纲是否含虚拟滚动场景下的无位置回填条目（config `traits.virtualOutlineFill`
    * 声明）。仅这类站点需要在程序化跳转后立即刷新大纲并按页面位置重算高亮；
-   * 其他站点的缓存回填条目（ChatGPT/Claude/豆包）不声明，行为保持不变。
+   * 其他站点的缓存回填条目不声明，行为保持不变。
    */
   usesVirtualOutlineFill(): boolean {
     return this.getSiteTraits().virtualOutlineFill ?? false
@@ -1568,9 +1688,21 @@ export abstract class SiteAdapter {
     return this.extractOutline(6, true, false).filter((item) => item.element?.isConnected)
   }
 
+  /**
+   * 返回页内收藏图标的站点级补充样式（可选）。
+   * 用于处理单站布局冲突（如避让站点原生悬浮操作栏），
+   * 由 InlineBookmarkManager 随 scoped 样式一并注入与清理。
+   */
+  getInlineBookmarkStyles(): string | null {
+    return null
+  }
+
   supportsOutlineBookmarks(): boolean {
     return true
   }
+
+  /** 可对旧书签的同名匹配追加身份校验，防止虚拟窗口把书签转移到另一轮。 */
+  canReclaimOutlineBookmark?(_signature: string, _item: OutlineItem): boolean
 
   /**
    * 根据标题级别和文本查找元素（支持 Shadow DOM 穿透）
@@ -1659,11 +1791,33 @@ export abstract class SiteAdapter {
     return this.findElementByHeading(item.level, item.text)
   }
 
+  /** 显式启用异步定位和落点确认，与已有的 virtualOutlineFill 独立。 */
+  supportsAsyncOutlineNavigation(): boolean {
+    return false
+  }
+
+  /**
+   * 适配器当前是否正在执行异步大纲导航（探测滚动或落定稳态保护）。
+   * 期间 OutlineTab 滚动间谍应暂停覆盖高亮，避免中间探测过程造成高亮跳动。
+   */
+  isOutlineNavigationActive(): boolean {
+    return false
+  }
+
+  /**
+   * 大纲目标对齐时的顶部安全留白（px）。
+   * 默认 0（紧贴容器顶边）；覆写对齐留白的站点同步声明，供重复点击跳过锚点保存时核对。
+   */
+  getOutlineTargetTopMargin(): number {
+    return 0
+  }
+
   /**
    * 将大纲目标元素滚动到可见区域。
-   * 默认使用 scrollIntoView；子类可覆盖以避免外层容器被意外滚动（如 Shadow DOM 场景）。
+   * 默认使用 scrollIntoView；子类可覆盖以避免外层容器被意外滚动（如 Shadow DOM 场景），
+   * 或返回 Promise 等待虚拟滚动稳态落定（返回 false 表示被用户交互/新请求中断）。
    */
-  scrollToOutlineTarget(element: HTMLElement): void {
+  scrollToOutlineTarget(element: HTMLElement): void | Promise<boolean> {
     element.scrollIntoView({
       behavior: "instant",
       block: "start",
@@ -1684,9 +1838,12 @@ export abstract class SiteAdapter {
     return sourceId
   }
 
-  scrollToOutlineSourceTarget(element: HTMLElement, sourceId = "conversation"): void {
+  scrollToOutlineSourceTarget(
+    element: HTMLElement,
+    sourceId = "conversation",
+  ): void | Promise<boolean> {
     void sourceId
-    this.scrollToOutlineTarget(element)
+    return this.scrollToOutlineTarget(element)
   }
 
   /** 获取导出配置 */
@@ -1863,28 +2020,40 @@ export abstract class SiteAdapter {
     return null
   }
 
-  /** 获取"新对话"按钮的选择器列表 */
-  getNewChatButtonSelectors(): string[] {
-    return []
-  }
-
-  /** 触发站点原生"新对话"入口 */
+  /**
+   * 开始新对话：优先用 pushState + popstate 做 SPA 切换（与对话 tab 的
+   * navigateToConversation 一致），history 不可用时回退整页跳转。
+   */
   startNewConversation(): boolean {
-    const beforeState = this.captureConversationNavigationState()
-    const trigger = this.findVisibleElementBySelectors(this.getNewChatButtonSelectors())
-    if (trigger) {
-      this.simulateClick(trigger)
+    const targetUrl = this.getNewTabUrl()
+    if (!targetUrl) {
+      return false
+    }
 
-      window.setTimeout(() => {
-        if (!this.hasConversationNavigationChanged(beforeState)) {
-          this.navigateToNewConversationUrl()
-        }
-      }, 150)
-
+    let resolvedTargetUrl: string
+    try {
+      resolvedTargetUrl = new URL(targetUrl, window.location.origin).href
+    } catch {
+      window.location.href = targetUrl
       return true
     }
 
-    return this.navigateToNewConversationUrl()
+    if (resolvedTargetUrl === window.location.href) {
+      // 已在新对话落地页（无真实消息）无需处理；同 URL 的临时会话（如 Gemini
+      // 临时对话）isNewConversation 仍为 true，只能整页刷新重置
+      if (this.isNewConversationLanding()) {
+        return true
+      }
+      window.location.href = resolvedTargetUrl
+      return true
+    }
+
+    // pushState 只接受同源 URL，失败时直接整页跳转兜底
+    if (!this.navigateViaHistory(resolvedTargetUrl)) {
+      window.location.href = resolvedTargetUrl
+    }
+
+    return true
   }
 
   /** 获取"停止生成"按钮的选择器列表 */
@@ -2495,6 +2664,10 @@ export abstract class SiteAdapter {
     )
   }
 
+  /**
+   * 整页跳转到新对话 URL。基类的 startNewConversation 已改为 SPA 优先并内联
+   * href 兜底，此方法仅供 DeclarativeAdapter 的"点击新对话按钮"流程作失败兜底。
+   */
   protected navigateToNewConversationUrl(): boolean {
     const targetUrl = this.getNewTabUrl()
     if (!targetUrl) {

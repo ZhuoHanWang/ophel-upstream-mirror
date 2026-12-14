@@ -23,7 +23,7 @@ import type { OutlineManager } from "~core/outline-manager"
 import { useOutlineNavigation } from "~hooks/useOutlineNavigation"
 import { useSettingsStore } from "~stores/settings-store"
 import { loadHistoryUntil } from "~utils/history-loader"
-import { OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS } from "~utils/dom-toolkit"
+import { OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS, hasOphelEdgePeekOverlay } from "~utils/dom-toolkit"
 import { t } from "~utils/i18n"
 import { getScrollInfo, smartScrollTo, smartScrollToBottom } from "~utils/scroll-helper"
 import {
@@ -197,6 +197,8 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
 
   // 工具菜单状态
   const groupRef = useRef<HTMLDivElement>(null)
+  const toolsTriggerRef = useRef<HTMLButtonElement>(null)
+  const toolsMenuRef = useRef<HTMLDivElement>(null)
   const [isToolsMenuOpen, setIsToolsMenuOpen] = useState(false)
   const [viewportSize, setViewportSize] = useState<ViewportSize>(readViewportSize)
   const viewportSizeRef = useRef<ViewportSize>(viewportSize)
@@ -210,17 +212,36 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     )
   }, [])
 
-  // 点击外部关闭菜单
+  // 点击外部或按 Esc 关闭菜单
   useEffect(() => {
     if (!isToolsMenuOpen) return
     const handleClickOutside = (e: MouseEvent) => {
-      const target = e.target as Node
-      if (groupRef.current && !groupRef.current.contains(target)) {
+      const path = e.composedPath()
+      const isInsideTools =
+        (toolsTriggerRef.current !== null && path.includes(toolsTriggerRef.current)) ||
+        (toolsMenuRef.current !== null && path.includes(toolsMenuRef.current))
+      if (!isInsideTools) {
         setIsToolsMenuOpen(false)
       }
     }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return
+      const rootNode = groupRef.current?.getRootNode()
+      const roots: Array<Element | ShadowRoot> = [
+        ...(document.body ? [document.body] : []),
+        ...(typeof ShadowRoot !== "undefined" && rootNode instanceof ShadowRoot ? [rootNode] : []),
+      ]
+      if (hasOphelEdgePeekOverlay(roots)) return
+      e.preventDefault()
+      e.stopPropagation()
+      setIsToolsMenuOpen(false)
+    }
     document.addEventListener("mousedown", handleClickOutside)
-    return () => document.removeEventListener("mousedown", handleClickOutside)
+    document.addEventListener("keydown", handleKeyDown, true)
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside)
+      document.removeEventListener("keydown", handleKeyDown, true)
+    }
   }, [isToolsMenuOpen])
 
   const [groupPosition, setGroupPosition] = useState<GroupPosition | null>(persistedGroupPosition)
@@ -251,7 +272,11 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
   const [anchorTapId, setAnchorTapId] = useState(0)
   const [scrollTopTapId, setScrollTopTapId] = useState(0)
   const [scrollBottomTapId, setScrollBottomTapId] = useState(0)
-  const [themeTapId, setThemeTapId] = useState(0)
+  const themeTapRef = useRef<HTMLSpanElement | null>(null)
+  const prevThemeModeRef = useRef(themeMode)
+  const themeClickExpireAtRef = useRef(0)
+  const themeTapRafRef = useRef<number | null>(null)
+  const themeTapTimerRef = useRef<number | null>(null)
 
   // prefers-reduced-motion 下 animation 为 none，不会触发 animationend；用 timeout 充当兜底重置
   useEffect(() => {
@@ -272,11 +297,65 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     return () => clearTimeout(timer)
   }, [scrollBottomTapId])
 
+  // 仅在点击快捷按钮触发主题翻转（View Transition 结束后图标太阳/月亮切换）时触发轻倾反馈，
+  // 避免点击瞬间同步重渲染 + key 卸载重建 SVG 抢占快照准备帧，同时避免首屏深色校准误触倾摆
   useEffect(() => {
-    if (themeTapId === 0) return
-    const timer = setTimeout(() => setThemeTapId(0), 400)
-    return () => clearTimeout(timer)
-  }, [themeTapId])
+    const prevMode = prevThemeModeRef.current
+    prevThemeModeRef.current = themeMode
+    if (prevMode === undefined || prevMode === themeMode) return
+    const clickExpireAt = themeClickExpireAtRef.current
+    themeClickExpireAtRef.current = 0
+    if (Date.now() > clickExpireAt) return
+    if (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return
+    }
+    const el = themeTapRef.current
+    if (!el) return
+
+    if (themeTapRafRef.current !== null) {
+      window.cancelAnimationFrame(themeTapRafRef.current)
+      themeTapRafRef.current = null
+    }
+    if (themeTapTimerRef.current !== null) {
+      window.clearTimeout(themeTapTimerRef.current)
+      themeTapTimerRef.current = null
+    }
+
+    const startTilt = () => {
+      el.classList.add("is-tapping")
+      themeTapTimerRef.current = window.setTimeout(() => {
+        themeTapTimerRef.current = null
+        el.classList.remove("is-tapping")
+      }, 420)
+    }
+
+    if (el.classList.contains("is-tapping")) {
+      el.classList.remove("is-tapping")
+      themeTapRafRef.current = window.requestAnimationFrame(() => {
+        themeTapRafRef.current = null
+        startTilt()
+      })
+    } else {
+      startTilt()
+    }
+  }, [themeMode])
+
+  useEffect(() => {
+    return () => {
+      if (themeTapRafRef.current !== null) {
+        window.cancelAnimationFrame(themeTapRafRef.current)
+        themeTapRafRef.current = null
+      }
+      if (themeTapTimerRef.current !== null) {
+        window.clearTimeout(themeTapTimerRef.current)
+        themeTapTimerRef.current = null
+      }
+    }
+  }, [])
 
   // 悬浮隐藏状态
   const [_isHovered, setIsHovered] = useState(false)
@@ -327,8 +406,8 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     let rafId: number | null = null
 
     const handleMouseMove = (e: MouseEvent) => {
-      // 感应距离为 0 时不需要近距离检测，直接短路
-      if (rafId !== null || proximityRadius === 0) return
+      // 感应距离为 0 或面板/工具菜单已活跃时直接短路，不申请 rAF
+      if (rafId !== null || proximityRadius === 0 || isActiveRef.current) return
 
       rafId = requestAnimationFrame(() => {
         rafId = null
@@ -650,6 +729,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
       return
     }
     await withAnchorOp(async (signal) => {
+      const scrollInfo = await getScrollInfo(adapter)
       // 遮罩延迟显示
       const OVERLAY_DELAY_MS = 1600
       abortLoadingRef.current = false
@@ -664,10 +744,10 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
       }
       const abortCheckInterval = setInterval(checkAbort, 100)
 
-      // 延迟显示遮罩的定时器。DeepSeek / Claude 没有服务端历史加载，
-      // 去顶部只是在等虚拟列表换窗口，不能弹出「正在加载历史记录」。
+      // 纯前端虚拟列表无需展示加载遮罩，异步翻页站点需要。
+      const asyncNavigation = adapter?.supportsAsyncOutlineNavigation?.()
       let overlayTimer: ReturnType<typeof window.setTimeout> | null = null
-      if (!adapter?.usesVirtualOutlineFill?.()) {
+      if (!adapter?.usesVirtualOutlineFill?.() || asyncNavigation) {
         overlayTimer = setTimeout(() => {
           if (!abortLoadingRef.current) {
             setIsLoadingHistory(true)
@@ -690,7 +770,9 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
 
         // 保存锚点到全局存储
         // 已在顶部时不覆盖锚点，避免重复点击丢失原位置
-        if (result.previousScrollTop >= 4) anchorStore.set(result.previousScrollTop)
+        if (!scrollInfo.atTop && (!asyncNavigation || (result.success && !signal.aborted))) {
+          anchorStore.set(scrollInfo.scrollTop)
+        }
 
         // 清理遮罩
         if (overlayTimer) {
@@ -724,14 +806,14 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
       await navigateSource("bottom")
       return
     }
-    await withAnchorOp(async () => {
-      const { previousScrollTop, container } = await smartScrollToBottom(adapter)
-
-      // 保存锚点到全局存储
+    await withAnchorOp(async (signal) => {
+      const scrollInfo = await getScrollInfo(adapter)
+      const asyncNavigation = adapter?.supportsAsyncOutlineNavigation?.()
+      const result = await smartScrollToBottom(adapter, asyncNavigation ? { signal } : undefined)
+      if (asyncNavigation && (signal.aborted || !result.virtualEdgeSettled)) return
       // 已在底部时不覆盖锚点，避免重复点击丢失原位置
-      const maxScroll = container.scrollHeight - container.clientHeight
-      if (container.clientHeight <= 0 || maxScroll - previousScrollTop >= 4) {
-        anchorStore.set(previousScrollTop)
+      if (!scrollInfo.atBottom) {
+        anchorStore.set(scrollInfo.scrollTop)
       }
     })
   }, [adapter, isSourceNavigation, navigateSource])
@@ -813,7 +895,8 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     anchor: handleAnchorClick,
     theme: (e) => {
       e?.stopPropagation()
-      setThemeTapId((id) => id + 1)
+      // 3s 有效窗口覆盖 380ms View Transition 及 async-ui 站点，同时避免快速连点回原模式时标记永久残留
+      themeClickExpireAtRef.current = Date.now() + 3000
       const button = e?.currentTarget
       if (button) {
         onThemeToggle?.(getButtonCenter(button))
@@ -907,8 +990,13 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
       : t(def.labelKey)
 
     return (
-      <Tooltip key={id} content={tooltipContent} placement={quickBtnTooltipPlacement}>
+      <Tooltip
+        key={id}
+        content={tooltipContent}
+        placement={quickBtnTooltipPlacement}
+        disabled={isDragging || isPressing || isToolsMenuOpen}>
         <button
+          ref={isFloatingToolbarBtn ? toolsTriggerRef : undefined}
           id={id === "theme" ? "quick-theme-btn" : undefined}
           className={`quick-prompt-btn gh-interactive ${isPanelOnly ? "panel-only" : ""} ${isPanelBtn ? "panel-btn" : ""} ${isActive ? "active" : ""} ${isFloatingToolbarBtn ? "tools-trigger-btn" : ""} ${isZenModeBtn ? "zen-mode-btn" : ""} ${isAnchorActive ? "has-anchor" : ""}`}
           style={
@@ -963,9 +1051,16 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
             </span>
           ) : id === "theme" ? (
             <span
-              key={themeTapId}
-              className={`theme-tap${themeTapId > 0 ? " is-tapping" : ""}`}
-              onAnimationEnd={() => setThemeTapId(0)}
+              ref={themeTapRef}
+              className="theme-tap"
+              onAnimationEnd={(event) => {
+                if (event.target !== event.currentTarget) return
+                if (themeTapTimerRef.current !== null) {
+                  window.clearTimeout(themeTapTimerRef.current)
+                  themeTapTimerRef.current = null
+                }
+                event.currentTarget.classList.remove("is-tapping")
+              }}
               style={{ display: "flex" }}>
               {icon}
             </span>
@@ -990,7 +1085,10 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     return (
       <React.Fragment key="manualAnchor">
         {/* 设置锚点（手动） */}
-        <Tooltip content={t("setAnchor")} placement={quickBtnTooltipPlacement}>
+        <Tooltip
+          content={t("setAnchor")}
+          placement={quickBtnTooltipPlacement}
+          disabled={isDragging || isPressing || isToolsMenuOpen}>
           <button
             className="quick-prompt-btn manual-anchor-btn set-btn gh-interactive"
             onClick={setAnchorManually}
@@ -1131,7 +1229,11 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
       const buttonClass = `quick-menu-btn ${isActive ? "active" : ""} ${item.isDanger ? "danger" : ""}`
 
       elements.push(
-        <Tooltip key={item.id} content={t(item.labelKey)}>
+        <Tooltip
+          key={item.id}
+          content={t(item.labelKey)}
+          placement={quickBtnTooltipPlacement}
+          disabled={isDragging || isPressing}>
           <button
             className={buttonClass}
             onClick={() => {
@@ -1408,6 +1510,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
         {/* 工具菜单 Popover */}
         {isToolsMenuOpen && (
           <div
+            ref={toolsMenuRef}
             className={`quick-menu-popover ${toolsMenuSideClass}`}
             {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
             onPointerDown={(e) => e.stopPropagation()}

@@ -12,6 +12,7 @@ import { createSafeHTML } from "~utils/trusted-types"
 import { t } from "~utils/i18n"
 import { INTER_LOCAL_FONT_FACE, getPlatformFontFamily } from "~utils/font"
 import type { PageWidthConfig, ZenModeConfig } from "~utils/storage"
+import { THEME_TRANSITION_END_EVENT, isThemeTransitionActive } from "~utils/theme-transition"
 
 // ==================== 样式 ID 常量 ====================
 const STYLE_IDS = {
@@ -156,10 +157,12 @@ export class LayoutManager {
   private shadowCheckInterval: ReturnType<typeof setTimeout> | null = null
   private panelAvoidanceStarted = false
   private panelAvoidanceRaf: number | null = null
+  private pendingPanelAvoidanceAfterThemeTransition = false
   private panelAvoidanceHostObserver: MutationObserver | null = null
   private panelAvoidancePanelObserver: MutationObserver | null = null
   private panelAvoidanceResizeObserver: ResizeObserver | null = null
   private panelAvoidanceScopeResizeObserver: ResizeObserver | null = null
+  private panelAvoidanceLastWidths = new WeakMap<Element, number>()
   private panelAvoidanceObservedPanel: HTMLElement | null = null
   private panelAvoidanceObservedScope: HTMLElement | null = null
   private panelAvoidanceObservedScopes: HTMLElement[] = []
@@ -237,16 +240,34 @@ export class LayoutManager {
   }
 
   apply() {
-    this.removeStyle(this.pageWidthStyle)
-    this.pageWidthStyle = null
-
     if (!this.pageWidthConfig?.enabled) {
+      this.removeStyle(this.pageWidthStyle)
+      this.pageWidthStyle = null
       this.refreshShadowInjection()
       return
     }
 
     const css = this.generatePageWidthCSS()
-    this.pageWidthStyle = this.injectStyle(STYLE_IDS.PAGE_WIDTH, css)
+    if (this.pageWidthStyle?.parentElement === document.head) {
+      if (this.pageWidthStyle.textContent !== css) {
+        this.pageWidthStyle.textContent = css
+      }
+      this.reassertLayoutStylesCascade()
+    } else {
+      this.removeStyle(this.pageWidthStyle)
+      const style = document.createElement("style")
+      style.id = STYLE_IDS.PAGE_WIDTH
+      style.textContent = css
+      // 保持 Ophel 布局样式层序：pageWidth 位于其余布局样式与 panelAvoidance 之前
+      const anchor = this.getFirstMountedStyleAfterPageWidth()
+      if (anchor) {
+        document.head.insertBefore(style, anchor)
+      } else {
+        document.head.appendChild(style)
+      }
+      this.pageWidthStyle = style
+      this.reassertLayoutStylesCascade()
+    }
     this.refreshShadowInjection()
   }
 
@@ -258,6 +279,9 @@ export class LayoutManager {
     this.panelAvoidanceStarted = true
     window.addEventListener("resize", this.schedulePanelAvoidanceUpdate)
     window.visualViewport?.addEventListener("resize", this.schedulePanelAvoidanceUpdate)
+    window.addEventListener("ophel:shadowHostMounted", this.schedulePanelAvoidanceUpdate)
+    window.addEventListener("ophel:panelAvoidanceSync", this.schedulePanelAvoidanceUpdate)
+    window.addEventListener(THEME_TRANSITION_END_EVENT, this.handleThemeTransitionEnd)
     document.addEventListener("visibilitychange", this.handlePanelAvoidanceVisibilityChange)
 
     if (document.body) {
@@ -274,6 +298,11 @@ export class LayoutManager {
     this.schedulePanelAvoidanceUpdate()
   }
 
+  refreshPanelAvoidance() {
+    if (!this.panelAvoidanceStarted) return
+    this.schedulePanelAvoidanceUpdate()
+  }
+
   stopPanelAvoidance() {
     if (!this.panelAvoidanceStarted) {
       this.clearPanelAvoidanceStyle()
@@ -283,7 +312,11 @@ export class LayoutManager {
     this.panelAvoidanceStarted = false
     window.removeEventListener("resize", this.schedulePanelAvoidanceUpdate)
     window.visualViewport?.removeEventListener("resize", this.schedulePanelAvoidanceUpdate)
+    window.removeEventListener("ophel:shadowHostMounted", this.schedulePanelAvoidanceUpdate)
+    window.removeEventListener("ophel:panelAvoidanceSync", this.schedulePanelAvoidanceUpdate)
+    window.removeEventListener(THEME_TRANSITION_END_EVENT, this.handleThemeTransitionEnd)
     document.removeEventListener("visibilitychange", this.handlePanelAvoidanceVisibilityChange)
+    this.pendingPanelAvoidanceAfterThemeTransition = false
 
     if (this.panelAvoidanceRaf !== null) {
       window.cancelAnimationFrame(this.panelAvoidanceRaf)
@@ -298,6 +331,7 @@ export class LayoutManager {
     this.panelAvoidanceResizeObserver = null
     this.panelAvoidanceScopeResizeObserver?.disconnect()
     this.panelAvoidanceScopeResizeObserver = null
+    this.panelAvoidanceLastWidths = new WeakMap()
     this.panelAvoidanceObservedPanel = null
     this.panelAvoidanceObservedScope = null
     this.panelAvoidanceObservedScopes = []
@@ -653,8 +687,7 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       }
     })
     // 只观察 childList、不观察 attributes：依赖 :has() 的零态排除（如 is-zero-state）
-    // 要求站点的页面切换是 DOM 重建式；原地切 class 的站点不适用，见
-    // docs/developer/input-auto-hide-plan.md §4 约束清单
+    // 要求站点的页面切换是 DOM 重建式，原地切 class 的站点不适用
     this.autoHideInputMutationObserver.observe(document.body, { childList: true, subtree: true })
   }
 
@@ -1283,6 +1316,20 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       return this.panelAvoidanceObservedPanel
     }
 
+    // 优先直查 Ophel 自身的 Shadow Host，避免每次查找全页遍历所有无关 ShadowRoot
+    const ophelHosts = document.querySelectorAll("plasmo-csui, #ophel-userscript-root")
+    for (const host of Array.from(ophelHosts)) {
+      const candidate = host.shadowRoot?.querySelector(".gh-main-panel")
+      if (candidate instanceof HTMLElement) {
+        return candidate
+      }
+    }
+
+    const fallback = document.querySelector(".gh-main-panel")
+    if (fallback instanceof HTMLElement) {
+      return fallback
+    }
+
     let panel: HTMLElement | null = null
 
     DOMToolkit.walkShadowRoots((shadowRoot) => {
@@ -1293,10 +1340,7 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       }
     })
 
-    if (panel) return panel
-
-    const fallback = document.querySelector(".gh-main-panel")
-    return fallback instanceof HTMLElement ? fallback : null
+    return panel
   }
 
   private findPanelAvoidanceScope(
@@ -1665,12 +1709,50 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     this.schedulePanelAvoidanceUpdate()
   }
 
-  private handlePanelAvoidancePanelResize = () => {
+  private seedObservedElementWidth(element: HTMLElement) {
+    const width = element.offsetWidth
+    // 初始折叠/隐藏态（offsetWidth === 0）同样需要种下基线 0，避免首次 0 -> N 展开时被首帧去重逻辑静默吞掉
+    if (typeof width === "number" && Number.isFinite(width) && width >= 0) {
+      this.panelAvoidanceLastWidths.set(element, Math.round(width))
+    }
+  }
+
+  private hasHorizontalResizeChanged(entries: ResizeObserverEntry[]): boolean {
+    let widthChanged = false
+    for (const entry of entries) {
+      const target = entry.target
+      const borderInlineSize = entry.borderBoxSize?.[0]?.inlineSize
+      const nextWidth = Math.round(
+        typeof borderInlineSize === "number" && Number.isFinite(borderInlineSize)
+          ? borderInlineSize
+          : entry.contentRect.width,
+      )
+      const prevWidth = this.panelAvoidanceLastWidths.get(target)
+      if (prevWidth === undefined) {
+        this.panelAvoidanceLastWidths.set(target, nextWidth)
+        continue
+      }
+      if (Math.abs(nextWidth - prevWidth) >= 1) {
+        this.panelAvoidanceLastWidths.set(target, nextWidth)
+        widthChanged = true
+      }
+    }
+    return widthChanged
+  }
+
+  private handlePanelAvoidancePanelResize: ResizeObserverCallback = (entries) => {
+    if (!this.hasHorizontalResizeChanged(entries)) return
     if (this.isPanelHoverWidthAvoidanceSuppressed(this.panelAvoidanceObservedPanel)) {
       this.markPanelHoverWidthAvoidanceSuppressed()
       return
     }
 
+    this.schedulePanelAvoidanceUpdate()
+  }
+
+  private handlePanelAvoidanceScopeResize: ResizeObserverCallback = (entries) => {
+    // 面板避让仅依赖水平方向尺寸，跳过流式吐字导致的纯垂直高度增长重算
+    if (!this.hasHorizontalResizeChanged(entries)) return
     this.schedulePanelAvoidanceUpdate()
   }
 
@@ -1680,6 +1762,9 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     scopes?: HTMLElement[],
   ) {
     if (this.panelAvoidanceObservedPanel !== panel) {
+      if (this.panelAvoidanceObservedPanel) {
+        this.panelAvoidanceLastWidths.delete(this.panelAvoidanceObservedPanel)
+      }
       this.panelAvoidancePanelObserver?.disconnect()
       this.panelAvoidancePanelObserver = null
       this.panelAvoidanceResizeObserver?.disconnect()
@@ -1703,6 +1788,7 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
         })
 
         if (typeof ResizeObserver !== "undefined") {
+          this.seedObservedElementWidth(panel)
           this.panelAvoidanceResizeObserver = new ResizeObserver(
             this.handlePanelAvoidancePanelResize,
           )
@@ -1723,6 +1809,12 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     ) {
       return
     }
+    for (const prevScope of this.panelAvoidanceObservedScopes) {
+      this.panelAvoidanceLastWidths.delete(prevScope)
+    }
+    if (this.panelAvoidanceObservedScope) {
+      this.panelAvoidanceLastWidths.delete(this.panelAvoidanceObservedScope)
+    }
     this.panelAvoidanceScopeResizeObserver?.disconnect()
     this.panelAvoidanceScopeResizeObserver = null
     this.panelAvoidanceObservedScope = null
@@ -1730,14 +1822,25 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     if (!scopes.length || typeof ResizeObserver === "undefined") return
 
     // Reuse the scope observer for all opted-in panes; no observer is allocated per pane.
-    this.panelAvoidanceScopeResizeObserver = new ResizeObserver(this.schedulePanelAvoidanceUpdate)
-    scopes.forEach((scope) => this.panelAvoidanceScopeResizeObserver!.observe(scope))
+    this.panelAvoidanceScopeResizeObserver = new ResizeObserver(
+      this.handlePanelAvoidanceScopeResize,
+    )
+    scopes.forEach((scope) => {
+      this.seedObservedElementWidth(scope)
+      this.panelAvoidanceScopeResizeObserver!.observe(scope)
+    })
   }
 
   private syncPanelAvoidanceScopeObserver(scope: HTMLElement | null) {
     if (this.panelAvoidanceObservedScope === scope && !this.panelAvoidanceObservedScopes.length)
       return
 
+    if (this.panelAvoidanceObservedScope) {
+      this.panelAvoidanceLastWidths.delete(this.panelAvoidanceObservedScope)
+    }
+    for (const prevScope of this.panelAvoidanceObservedScopes) {
+      this.panelAvoidanceLastWidths.delete(prevScope)
+    }
     this.panelAvoidanceScopeResizeObserver?.disconnect()
     this.panelAvoidanceScopeResizeObserver = null
     this.panelAvoidanceObservedScope = scope
@@ -1745,7 +1848,10 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
 
     if (!scope || typeof ResizeObserver === "undefined") return
 
-    this.panelAvoidanceScopeResizeObserver = new ResizeObserver(this.schedulePanelAvoidanceUpdate)
+    this.seedObservedElementWidth(scope)
+    this.panelAvoidanceScopeResizeObserver = new ResizeObserver(
+      this.handlePanelAvoidanceScopeResize,
+    )
     this.panelAvoidanceScopeResizeObserver.observe(scope)
   }
 
@@ -1790,7 +1896,8 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       return
     }
 
-    const shadowCss = this.generatePanelAvoidanceCSS(panel, reservation, false)
+    const usesShadowDOM = this.siteAdapter.usesShadowDOM()
+    const shadowCss = usesShadowDOM ? this.generatePanelAvoidanceCSS(panel, reservation, false) : ""
     const shadowCssChanged = this.panelAvoidanceShadowCss !== shadowCss
     this.panelAvoidanceShadowCss = shadowCss
     this.panelAvoidanceStyle = this.upsertStyle(
@@ -1798,7 +1905,7 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       css,
       this.panelAvoidanceStyle,
     )
-    if (shadowCssChanged) {
+    if (usesShadowDOM && shadowCssChanged) {
       this.syncPanelAvoidanceShadowStyles()
     }
   }
@@ -1868,6 +1975,23 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
   }
 
   private handlePanelAvoidanceHostMutations = (mutations: MutationRecord[]) => {
+    // 主题换肤不改变面板与对话区几何宽度，动画窗口内直接跳过 body 的 class/style 变更；
+    // 若期间发生 DOM 结构变更（childList）或非换肤属性变更，标记待处理并在过渡结束后补算
+    if (isThemeTransitionActive()) {
+      if (
+        !this.pendingPanelAvoidanceAfterThemeTransition &&
+        mutations.some(
+          (mutation) =>
+            mutation.type === "childList" ||
+            mutation.target !== document.body ||
+            (mutation.attributeName !== "class" && mutation.attributeName !== "style"),
+        )
+      ) {
+        this.pendingPanelAvoidanceAfterThemeTransition = true
+      }
+      return
+    }
+
     // 选择器可能随 SPA 路由变化（如 ChatGPT 进出 Codex 任务页），路径变了先重建缓存
     if ((window.location?.pathname ?? "") !== this.panelAvoidanceSelectorPathname) {
       this.rebuildPanelAvoidanceMutationSelectors()
@@ -1898,12 +2022,26 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     // 页面宽度 / 禅模式 / 净化模式 / 面板避让都会改变输入框停靠位置，统一在此重测量
     this.scheduleAutoHideResync()
     if (!this.panelAvoidanceStarted || !this.panelAvoidanceConfig) return
+    if (isThemeTransitionActive()) {
+      this.pendingPanelAvoidanceAfterThemeTransition = true
+      return
+    }
     if (this.panelAvoidanceRaf !== null) return
 
     this.panelAvoidanceRaf = window.requestAnimationFrame(() => {
       this.panelAvoidanceRaf = null
+      if (isThemeTransitionActive()) {
+        this.pendingPanelAvoidanceAfterThemeTransition = true
+        return
+      }
       this.syncPanelAvoidanceStyle()
     })
+  }
+
+  private handleThemeTransitionEnd = () => {
+    if (!this.pendingPanelAvoidanceAfterThemeTransition) return
+    this.pendingPanelAvoidanceAfterThemeTransition = false
+    this.schedulePanelAvoidanceUpdate()
   }
 
   private handlePanelAvoidanceVisibilityChange = () => {
@@ -1914,11 +2052,100 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
 
   // ==================== 工具方法 ====================
 
+  private isStylesheetNode(node: Element): boolean {
+    const tag = node.tagName.toLowerCase()
+    if (tag === "style") return true
+    if (tag === "link") {
+      const rel = node.getAttribute("rel")?.toLowerCase() || ""
+      return rel.split(/\s+/).includes("stylesheet")
+    }
+    return false
+  }
+
+  private hasFollowingStylesheet(style: HTMLStyleElement, ignore?: ReadonlySet<Element>): boolean {
+    let cursor = style.nextElementSibling
+    while (cursor) {
+      if (!ignore?.has(cursor) && this.isStylesheetNode(cursor)) {
+        return true
+      }
+      cursor = cursor.nextElementSibling
+    }
+    return false
+  }
+
+  private getOwnNonAvoidanceLayoutStyles(): HTMLStyleElement[] {
+    return [
+      this.pageWidthStyle,
+      this.userQueryWidthStyle,
+      this.zenModeStyle,
+      this.cleanModeStyle,
+      this.autoHideInputStyle,
+    ].filter(
+      (style): style is HTMLStyleElement => style !== null && style.parentElement === document.head,
+    )
+  }
+
+  private getFirstMountedStyleAfterPageWidth(): HTMLStyleElement | null {
+    const laterStyles = new Set<Element>(
+      [
+        this.userQueryWidthStyle,
+        this.zenModeStyle,
+        this.cleanModeStyle,
+        this.autoHideInputStyle,
+        this.panelAvoidanceStyle,
+      ].filter(
+        (style): style is HTMLStyleElement =>
+          style !== null && style.parentElement === document.head,
+      ),
+    )
+    if (laterStyles.size === 0) return null
+    let cursor = document.head.firstElementChild
+    while (cursor) {
+      if (laterStyles.has(cursor)) {
+        return cursor as HTMLStyleElement
+      }
+      cursor = cursor.nextElementSibling
+    }
+    return null
+  }
+
+  private reassertLayoutStylesCascade(): void {
+    const ownNonAvoidance = this.getOwnNonAvoidanceLayoutStyles()
+    const avoidance =
+      this.panelAvoidanceStyle?.parentElement === document.head ? this.panelAvoidanceStyle : null
+    const ownStyles = new Set<Element>(ownNonAvoidance)
+    if (avoidance) ownStyles.add(avoidance)
+
+    let needsMove = false
+    for (const style of ownNonAvoidance) {
+      if (needsMove || this.hasFollowingStylesheet(style, ownStyles)) {
+        needsMove = true
+        document.head.appendChild(style)
+      }
+    }
+    if (avoidance && (needsMove || this.hasFollowingStylesheet(avoidance))) {
+      document.head.appendChild(avoidance)
+    }
+  }
+
+  private insertStyleBeforePanelAvoidance(style: HTMLStyleElement) {
+    const avoidance = this.panelAvoidanceStyle
+    if (avoidance?.parentElement === document.head) {
+      if (this.hasFollowingStylesheet(avoidance)) {
+        document.head.appendChild(avoidance)
+      }
+      document.head.insertBefore(style, avoidance)
+    } else {
+      document.head.appendChild(style)
+    }
+  }
+
   private injectStyle(id: string, css: string): HTMLStyleElement {
     const style = document.createElement("style")
     style.id = id
     style.textContent = css
-    document.head.appendChild(style)
+    // Ophel 其余布局样式（zenMode / cleanMode / userQueryWidth / autoHideInput）统一置于 panelAvoidance 之前
+    this.insertStyleBeforePanelAvoidance(style)
     return style
   }
 
@@ -1936,7 +2163,8 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     if (style.textContent !== css) {
       style.textContent = css
     }
-    if (style.parentElement !== document.head || style.nextSibling) {
+    // 仅在首次挂载或后方存在其他 <style>/<link rel="stylesheet"> 时移至 head 末尾，稳态零 DOM 移动
+    if (style.parentElement !== document.head || this.hasFollowingStylesheet(style)) {
       document.head.appendChild(style)
     }
 
@@ -2213,6 +2441,16 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
   }
 
   private startShadowInjection() {
+    // 非 Shadow DOM 站点仅在启用带 rootClass 的 Zen 模式时需要定期保活，避免无意义 1000ms 空转轮询
+    const needsPeriodicCheck =
+      this.siteAdapter.usesShadowDOM() ||
+      (this.zenModeEnabled && Boolean(this.siteAdapter.getZenModeConfig()?.rootClass))
+
+    if (!needsPeriodicCheck) {
+      this.stopShadowInjection()
+      return
+    }
+
     // 立即执行一次
     this.injectToAllShadows()
 
@@ -2340,7 +2578,7 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
   }
 
   private clearAllShadowStyles() {
-    if (!document.body) return
+    if (!document.body || !this.siteAdapter.usesShadowDOM()) return
 
     DOMToolkit.walkShadowRoots((shadowRoot) => {
       this.removeStyleFromShadow(shadowRoot, STYLE_IDS.PAGE_WIDTH_SHADOW)

@@ -929,7 +929,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
     if (!isOpen || !isDrawer) return
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing) return
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return
       if (isEventFromEscapeLayer(event) || hasOphelInteractionLayer(getPanelInteractionRoots())) {
         return
       }
@@ -971,6 +971,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       return
     }
     await withAnchorOp(async (signal) => {
+      const scrollInfo = await getScrollInfo(adapter || null)
       // 遮罩延迟显示
       const OVERLAY_DELAY_MS = 1600
       abortLoadingRef.current = false
@@ -985,10 +986,10 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       }
       const abortCheckInterval = setInterval(checkAbort, 100)
 
-      // 延迟显示遮罩的定时器。DeepSeek / Claude 没有服务端历史加载，
-      // 去顶部只是在等虚拟列表换窗口，不能弹出「正在加载历史记录」。
+      // 纯前端虚拟列表无需展示加载遮罩，异步翻页站点需要。
+      const asyncNavigation = adapter?.supportsAsyncOutlineNavigation?.()
       let overlayTimer: ReturnType<typeof setTimeout> | null = null
-      if (!adapter?.usesVirtualOutlineFill?.()) {
+      if (!adapter?.usesVirtualOutlineFill?.() || asyncNavigation) {
         overlayTimer = setTimeout(() => {
           if (!abortLoadingRef.current) {
             setIsLoadingHistory(true)
@@ -1008,7 +1009,9 @@ export const MainPanel: React.FC<MainPanelProps> = ({
           },
         })
         // 已在顶部时不覆盖锚点，避免重复点击丢失原位置
-        if (result.previousScrollTop >= 4) anchorStore.set(result.previousScrollTop)
+        if (!scrollInfo.atTop && (!asyncNavigation || (result.success && !signal.aborted))) {
+          anchorStore.set(scrollInfo.scrollTop)
+        }
 
         // 清理遮罩
         if (overlayTimer) {
@@ -1042,12 +1045,17 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       await navigateSource("bottom")
       return
     }
-    await withAnchorOp(async () => {
-      const { previousScrollTop, container } = await smartScrollToBottom(adapter || null)
+    await withAnchorOp(async (signal) => {
+      const scrollInfo = await getScrollInfo(adapter || null)
+      const asyncNavigation = adapter?.supportsAsyncOutlineNavigation?.()
+      const result = await smartScrollToBottom(
+        adapter || null,
+        asyncNavigation ? { signal } : undefined,
+      )
+      if (asyncNavigation && (signal.aborted || !result.virtualEdgeSettled)) return
       // 已在底部时不覆盖锚点，避免重复点击丢失原位置
-      const maxScroll = container.scrollHeight - container.clientHeight
-      if (container.clientHeight <= 0 || maxScroll - previousScrollTop >= 4) {
-        anchorStore.set(previousScrollTop)
+      if (!scrollInfo.atBottom) {
+        anchorStore.set(scrollInfo.scrollTop)
       }
     })
   }, [adapter, isSourceNavigation, navigateSource])
@@ -1260,6 +1268,12 @@ export const MainPanel: React.FC<MainPanelProps> = ({
   const isHoverWidthPreviewActive =
     isHoverWidthActive && !isPanelResizing && panelWidth > basePanelWidth
   const panelAnchorSide = resizeHandleSide === "left" ? "right" : "left"
+
+  // 面板在 Shadow DOM 内挂载/卸载时不会冒泡到主文档 body observer，
+  // 在 React commit 完成后主动通知 LayoutManager 重新绑定 panel 观察器并重算避让。
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("ophel:panelAvoidanceSync"))
+  }, [isOpen, isDrawer])
 
   if (!isOpen) return null
 
@@ -1677,6 +1691,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
                 conversationManager={conversationManager}
                 onJumpBefore={saveAnchor}
                 onJumped={onNavigate}
+                isPanelVisible={isDrawer || !edgeSnapState || isEdgePeeking || isLauncherPeeking}
                 showUserQueryToggle={canShowOutlineUserQueries}
                 allowBookmarks={adapter?.supportsOutlineBookmarks() ?? true}
                 allowConversationExport={
@@ -1693,7 +1708,8 @@ export const MainPanel: React.FC<MainPanelProps> = ({
           <Tooltip
             content={t("scrollTop")}
             placement="top"
-            triggerStyle={{ flex: 1, maxWidth: "120px" }}>
+            showOnlyWhenTruncated
+            triggerStyle={{ flex: 1, maxWidth: "120px", minWidth: 0 }}>
             <button
               type="button"
               className="gh-interactive scroll-nav-btn gh-panel-footer-action"
@@ -1730,7 +1746,8 @@ export const MainPanel: React.FC<MainPanelProps> = ({
           <Tooltip
             content={t("scrollBottom")}
             placement="top"
-            triggerStyle={{ flex: 1, maxWidth: "120px" }}>
+            showOnlyWhenTruncated
+            triggerStyle={{ flex: 1, maxWidth: "120px", minWidth: 0 }}>
             <button
               type="button"
               className="gh-interactive scroll-nav-btn gh-panel-footer-action"

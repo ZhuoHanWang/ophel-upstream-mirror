@@ -1,7 +1,7 @@
 {
   "name": "ophel",
   "displayName": "Ophel Atlas - AI 对话结构化与导航工具",
-  "version": "1.3.5",
+  "version": "1.3.10",
   "description": "将 AI 对话转化为可阅读、可导航、可复用的知识内容。通过实时大纲、对话文件夹与 Prompt 词库，让对话告别无限滚动，成为可组织、可沉淀的工作流，适用于高频使用 AI 的学习与工作场景。",
   "author": "urzeye",
   "license": "GPL-3.0-only",
@@ -29,21 +29,26 @@
     "registry:build:signed": "tsx registry/scripts/build-dist.mjs",
     "registry:serve": "tsx registry/scripts/serve-local.mjs",
     "check:bundle-encoding": "tsx scripts/check-bundle-encoding.ts",
+    "bench:outline": "node scripts/bench-outline.mjs",
+    "bench:outline:run": "node scripts/bench-outline-run.mjs",
     "build": "pnpm prepare:mermaid-assets && pnpm prepare:locale-assets && plasmo build && pnpm check:bundle-encoding",
     "build:firefox": "pnpm prepare:mermaid-assets && pnpm prepare:locale-assets && plasmo build --target=firefox-mv3 && pnpm check:bundle-encoding",
     "build:safari": "pnpm prepare:mermaid-assets && pnpm prepare:locale-assets && plasmo build --target=safari-mv3 && node scripts/strip-manifest-key.mjs build/safari-mv3-prod && pnpm check:bundle-encoding && node scripts/verify-safari-build.mjs build/safari-mv3-prod",
+    "build:mibrowser": "pnpm prepare:mermaid-assets && pnpm prepare:locale-assets && plasmo build --target=mibrowser-mv3 && node scripts/strip-manifest-key.mjs build/mibrowser-mv3-prod --strip-commands && pnpm check:bundle-encoding && node scripts/verify-mibrowser-build.mjs build/mibrowser-mv3-prod",
     "build:all": "pnpm build && pnpm build:firefox",
     "package": "pnpm build && plasmo package",
     "package:firefox": "pnpm build:firefox && node scripts/package-firefox.mjs",
+    "package:mibrowser": "pnpm build:mibrowser && node scripts/package-mibrowser.mjs",
     "package:all": "pnpm package && pnpm package:firefox",
     "build:userscript": "vite build --config vite.userscript.config.ts",
     "verify:userscript-assets": "node scripts/verify-userscript-assets.mjs",
     "build:userscript:local": "node scripts/build-userscript-local.mjs",
     "serve:userscript:assets": "node scripts/serve-userscript-assets.mjs",
     "sync:supporters": "node scripts/generate-supporters-readmes.mjs",
-    "sync:contributors": "node scripts/sync-contributors.mjs && npx all-contributors-cli generate",
+    "sync:contributors": "node scripts/sync-contributors.mjs && npx @all-contributors/cli generate",
     "sync:all": "pnpm sync:supporters && pnpm sync:contributors",
     "download:published": "node scripts/download-published.mjs",
+    "download:release": "node scripts/download-release.mjs",
     "generate:badges": "node scripts/generate-badges.mjs",
     "release": "node scripts/release.mjs",
     "release-notes:sync": "node scripts/sync-release-notes.mjs",
@@ -62,6 +67,7 @@
     "@plasmohq/storage": "^1.12.0",
     "fuzzysort": "3.1.0",
     "highlight.js": "^11.11.1",
+    "html-to-image": "1.11.13",
     "katex": "^0.16.44",
     "markdown-it": "^14.1.0",
     "markdown-it-anchor": "^9.2.0",
@@ -150,10 +156,12 @@
       "https://drive.usercontent.google.com/*",
       "https://www.kimi.com/*",
       "https://www.kimi.ai/*",
+      "https://prod-chat-kimi.tos-cn-beijing.volces.com/*",
       "https://chatglm.cn/*",
       "https://chat.qwen.ai/*",
       "https://cdn.qwenlm.ai/*",
       "https://www.qianwen.com/*",
+      "https://qianwen.com/*",
       "https://yuanbao.tencent.com/*",
       "https://chat.z.ai/*",
       "https://zchat.z.ai/*",
@@ -174,7 +182,9 @@
           "assets/notification-sounds/*",
           "assets/userscript/*",
           "assets/support/*",
-          "KaTeX_*.woff2"
+          "KaTeX_*.woff2",
+          "settings.*.css",
+          "release-notes.*.css"
         ],
         "matches": [
           "<all_urls>"
@@ -187,6 +197,15 @@
           "storage",
           "alarms",
           "unlimitedStorage"
+        ],
+        "optional_permissions": [
+          "cookies"
+        ]
+      },
+      "mibrowser": {
+        "permissions": [
+          "storage",
+          "alarms"
         ],
         "optional_permissions": [
           "cookies"

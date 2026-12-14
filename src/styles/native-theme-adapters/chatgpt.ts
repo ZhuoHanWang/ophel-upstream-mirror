@@ -1,4 +1,4 @@
-export const chatgptNativeThemeCss = `
+export const getChatgptNativeThemeCss = (): string => `
 /* =============================================
  * ChatGPT 站点原生主题适配器 (ChatGPT Theme Adapter)
  * ============================================= */
@@ -62,33 +62,216 @@ a.decorated-link:where(:not(.not-markdown *)) {
 }
 `
 
+export const chatgptNativeThemeCss = /*#__PURE__*/ getChatgptNativeThemeCss()
+
 /**
  * App shell 只内联当前主题的 lightningcss 开关规则，需补全另一方向才能即时换肤。
  * 使用原生 CSS 的 data-theme 作为锚点，避免依赖已更名的 appearance 属性。
  */
 export const CHATGPT_THEME_TOGGLE_STYLE_ID = "gh-chatgpt-theme-toggle"
 
-export const chatgptThemeToggleCss = `
-html[data-theme="dark"] {
+export const getChatgptThemeToggleCss = (): string => `
+html[data-theme="dark"],
+html[data-theme="dark"] [data-theme="dark"]:not(plasmo-csui):not(#ophel-userscript-root),
+html[data-theme="dark"] .messaging-root {
   --theme-variant: dark;
   --lightningcss-light: ;
   --lightningcss-dark: initial;
   color-scheme: dark;
 }
-html[data-theme="light"] {
+html[data-theme="light"],
+html[data-theme="light"] [data-theme="light"]:not(plasmo-csui):not(#ophel-userscript-root),
+html[data-theme="light"] .messaging-root {
   --theme-variant: light;
   --lightningcss-light: initial;
   --lightningcss-dark: ;
   color-scheme: light;
 }
+/* ChatGPT Dots (/dots/*) 由 React 将初始主题的 RGB 色值写死在 .messaging-root 与外层包裹节点的
+ * 内联 style 中；即时切换主题时用 !important 重新绑定到 App-Shell 实时主题变量，避免白底黑字与半切换撕裂。 */
+html[data-theme="dark"] .messaging-root,
+html[data-theme="dark"] main[data-app-shell-main-surface] [style*="--color-background-primary"] {
+  --color-background-primary: var(--color-surface, #181818) !important;
+  --color-background-secondary: var(--app-color-background-elevated-primary, #212121) !important;
+  --color-background-tertiary: var(--app-color-background-surface-under, #131313) !important;
+  --color-background-inverse: var(--app-color-text-foreground, #dfdfdf) !important;
+  --color-background-info: var(--app-color-background-accent-active, #00284d) !important;
+  --color-background-danger: color-mix(in srgb, var(--red-300, #ff6764) 14%, transparent) !important;
+  --color-background-success: color-mix(in srgb, var(--green-300, #40c977) 14%, var(--color-surface, #181818)) !important;
+  --color-background-warning: color-mix(in srgb, var(--orange-500, #e25507) 16%, var(--color-surface, #181818)) !important;
+  --color-background-disabled: var(--app-color-background-elevated-secondary-opaque, #212121) !important;
+  --color-text-primary: var(--app-color-text-foreground, #dfdfdf) !important;
+  --color-text-secondary: var(--app-color-text-secondary, var(--gray-700, #afafaf)) !important;
+  --color-text-tertiary: var(--app-color-text-foreground-tertiary, var(--gray-600, #8f8f8f)) !important;
+  --color-text-inverse: var(--app-color-text-button-primary, #0d0d0d) !important;
+  --color-text-ghost: var(--app-color-text-foreground-tertiary, var(--gray-600, #8f8f8f)) !important;
+  --color-text-info: var(--blue-300, #339cff) !important;
+  --color-text-danger: var(--red-300, #ff6764) !important;
+  --color-text-success: var(--green-300, #40c977) !important;
+  --color-text-warning: var(--yellow-400, #ffc300) !important;
+  --color-text-disabled: var(--app-color-text-foreground-tertiary, var(--gray-600, #8f8f8f)) !important;
+  --color-border-primary: var(--app-color-border-heavy, rgba(255, 255, 255, 0.15)) !important;
+  --color-border-secondary: var(--app-color-border, rgba(255, 255, 255, 0.1)) !important;
+  --color-border-tertiary: var(--app-color-border-light, rgba(255, 255, 255, 0.08)) !important;
+  --color-border-inverse: var(--app-color-text-foreground, #dfdfdf) !important;
+  --color-border-disabled: var(--app-color-border, rgba(255, 255, 255, 0.12)) !important;
+  --color-ring-primary: var(--color-ring-accent, var(--app-color-text-accent, #339cff)) !important;
+  --color-ring-secondary: var(--color-ring-accent, var(--app-color-text-accent, #339cff)) !important;
+  --color-ring-inverse: var(--color-ring-accent, var(--app-color-text-accent, #339cff)) !important;
+  --color-ring-info: var(--color-ring-accent, var(--app-color-text-accent, #339cff)) !important;
+  --shadow-hairline: rgba(255, 255, 255, 0.12) 0px 0px 0px 0.5px !important;
+  --shadow-sm: rgba(0, 0, 0, 0.35) 0px 1px 2px -1px !important;
+  --shadow-md: rgba(0, 0, 0, 0.4) 0px 2px 4px -1px !important;
+  --shadow-lg: rgba(0, 0, 0, 0.45) 0px 4px 8px -2px !important;
+}
+html[data-theme="light"] .messaging-root,
+html[data-theme="light"] main[data-app-shell-main-surface] [style*="--color-background-primary"] {
+  --color-background-primary: var(--color-surface, #fcfcfc) !important;
+  --color-background-secondary: var(--app-color-background-elevated-primary, #ffffff) !important;
+  --color-background-tertiary: var(--app-color-background-surface-under, #fcfcfc) !important;
+  --color-background-inverse: var(--app-color-text-foreground, #0d0d0d) !important;
+  --color-background-info: var(--app-color-background-accent-active, #fbe8db) !important;
+  --color-background-danger: color-mix(in srgb, var(--red-400, #fa423e) 8%, transparent) !important;
+  --color-background-success: color-mix(in srgb, var(--green-500, #00a240) 12%, var(--color-surface, #fcfcfc)) !important;
+  --color-background-warning: color-mix(in srgb, var(--orange-500, #e25507) 12%, var(--color-surface, #fcfcfc)) !important;
+  --color-background-disabled: var(--app-color-background-elevated-secondary-opaque, #f3f3f3) !important;
+  --color-text-primary: var(--app-color-text-foreground, #0d0d0d) !important;
+  --color-text-secondary: var(--app-color-text-secondary, var(--gray-500, #5d5d5d)) !important;
+  --color-text-tertiary: var(--app-color-text-foreground-tertiary, #8f8f8f) !important;
+  --color-text-inverse: var(--app-color-text-button-primary, #ffffff) !important;
+  --color-text-ghost: var(--app-color-text-foreground-tertiary, #8f8f8f) !important;
+  --color-text-info: var(--blue-500, #0169cc) !important;
+  --color-text-danger: var(--red-400, #fa423e) !important;
+  --color-text-success: var(--green-500, #00a240) !important;
+  --color-text-warning: #923b0f !important;
+  --color-text-disabled: var(--app-color-text-foreground-tertiary, #8f8f8f) !important;
+  --color-border-primary: var(--app-color-border-heavy, rgba(0, 0, 0, 0.15)) !important;
+  --color-border-secondary: var(--app-color-border, rgba(0, 0, 0, 0.1)) !important;
+  --color-border-tertiary: var(--app-color-border-light, rgba(0, 0, 0, 0.1)) !important;
+  --color-border-inverse: var(--app-color-text-foreground, #0d0d0d) !important;
+  --color-border-disabled: var(--app-color-border, rgba(0, 0, 0, 0.15)) !important;
+  --color-ring-primary: var(--color-ring-accent, var(--app-color-text-accent, #87401d)) !important;
+  --color-ring-secondary: var(--color-ring-accent, var(--app-color-text-accent, #87401d)) !important;
+  --color-ring-inverse: var(--color-ring-accent, var(--app-color-text-accent, #87401d)) !important;
+  --color-ring-info: var(--color-ring-accent, var(--app-color-text-accent, #87401d)) !important;
+  --shadow-hairline: rgba(0, 0, 0, 0.1) 0px 0px 0px 0.5px !important;
+  --shadow-sm: rgba(0, 0, 0, 0.08) 0px 1px 2px -1px !important;
+  --shadow-md: rgba(0, 0, 0, 0.08) 0px 2px 4px -1px !important;
+  --shadow-lg: rgba(0, 0, 0, 0.1) 0px 4px 8px -2px !important;
+}
 `
+
+export const chatgptThemeToggleCss = /*#__PURE__*/ getChatgptThemeToggleCss()
+
+const CHATGPT_NESTED_THEME_SELECTOR = '[data-theme="light"], [data-theme="dark"]'
+const OPHEL_OWNED_THEME_SELECTOR = ".gh-usage-monitor-root, .gh-export-document"
+
+let nestedThemeObserver: MutationObserver | null = null
+let observedNestedThemeBody: Element | null = null
+
+const isChatGPTNestedThemeElement = (el: Element): boolean => {
+  // 跳过自定义元素（plasmo-csui 及其他扩展宿主）与 Ophel 自身 DOM
+  if (el.tagName.includes("-")) return false
+  if (el.id === "ophel-userscript-root") return false
+  if (typeof el.closest === "function" && el.closest(OPHEL_OWNED_THEME_SELECTOR)) return false
+  return true
+}
+
+const syncNestedThemeAttribute = (el: Element, mode: "light" | "dark"): void => {
+  if (!isChatGPTNestedThemeElement(el)) return
+  const current = el.getAttribute("data-theme")
+  if (current !== "light" && current !== "dark") return
+  if (current !== mode) {
+    el.setAttribute("data-theme", mode)
+  }
+}
+
+const syncNestedThemeSubtree = (root: Element, mode: "light" | "dark"): void => {
+  syncNestedThemeAttribute(root, mode)
+  if (root.firstElementChild === null || typeof root.querySelectorAll !== "function") return
+  for (const el of Array.from(root.querySelectorAll(CHATGPT_NESTED_THEME_SELECTOR))) {
+    syncNestedThemeAttribute(el, mode)
+  }
+}
+
+/**
+ * ChatGPT App-Shell 会在每条 AI 回复外层的 DIL 容器（如 <div data-theme="dark">）上
+ * 独立声明 data-theme，站点样式会在该节点重新计算 --app-color-text-foreground 与 --color-text-prose。
+ * Ophel 切换主题后，ChatGPT 内存态仍可能按旧主题挂载新回复或回写该属性；
+ * 这里以 html[data-theme] 为单一真相源，仅在新增节点或 data-theme 变更时增量对齐。
+ */
+const ensureChatGPTNestedThemeObserver = (): void => {
+  const body = document.body
+  const root = document.documentElement
+  if (!body || !root || typeof MutationObserver !== "function") return
+  if (nestedThemeObserver && observedNestedThemeBody === body) return
+
+  nestedThemeObserver?.disconnect()
+  observedNestedThemeBody = body
+  nestedThemeObserver = new MutationObserver((records) => {
+    const rootMode = document.documentElement.getAttribute("data-theme")
+    if (rootMode !== "light" && rootMode !== "dark") return
+
+    let syncedWholeBody = false
+    for (const record of records) {
+      if (record.type === "attributes") {
+        if (record.target === document.documentElement) {
+          if (!syncedWholeBody && document.body) {
+            syncedWholeBody = true
+            syncNestedThemeSubtree(document.body, rootMode)
+          }
+          continue
+        }
+        if ((record.target as Node | null)?.nodeType === 1) {
+          syncNestedThemeAttribute(record.target as Element, rootMode)
+        }
+        continue
+      }
+
+      if (record.type === "childList" && record.addedNodes.length > 0) {
+        for (const node of Array.from(record.addedNodes)) {
+          if (node.nodeType === 1) {
+            syncNestedThemeSubtree(node as Element, rootMode)
+          }
+        }
+      }
+    }
+  })
+
+  nestedThemeObserver.observe(root, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  })
+  nestedThemeObserver.observe(body, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  })
+}
+
+export const disconnectChatGPTNestedThemeObserver = (): void => {
+  nestedThemeObserver?.disconnect()
+  nestedThemeObserver = null
+  observedNestedThemeBody = null
+}
+
+/** 若本页曾由 Ophel 注入过主题开关补丁（如从隐藏路径恢复），重新对齐内层节点并恢复监听。 */
+export const resumeChatGPTNestedThemeObserver = (): void => {
+  if (typeof document === "undefined" || !document.body) return
+  if (!document.getElementById(CHATGPT_THEME_TOGGLE_STYLE_ID)) return
+  const rootMode = document.documentElement.getAttribute("data-theme")
+  if (rootMode !== "light" && rootMode !== "dark") return
+  syncNestedThemeSubtree(document.body, rootMode)
+  ensureChatGPTNestedThemeObserver()
+}
 
 /** 幂等注入主题开关补丁样式。 */
 const ensureChatGPTThemeToggleStyle = (): void => {
   if (document.getElementById(CHATGPT_THEME_TOGGLE_STYLE_ID)) return
   const style = document.createElement("style")
   style.id = CHATGPT_THEME_TOGGLE_STYLE_ID
-  style.textContent = chatgptThemeToggleCss
+  style.textContent = getChatgptThemeToggleCss()
   document.head.appendChild(style)
 }
 
@@ -104,6 +287,10 @@ export const applyChatGPTThemeMode = (mode: "light" | "dark"): void => {
     root.setAttribute("data-theme", mode)
     for (const attribute of appearanceAttributes) {
       if (root.hasAttribute(attribute)) root.setAttribute(attribute, mode)
+    }
+    if (document.body) {
+      syncNestedThemeSubtree(document.body, mode)
+      ensureChatGPTNestedThemeObserver()
     }
   }
 

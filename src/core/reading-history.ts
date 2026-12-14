@@ -28,12 +28,14 @@ export class ReadingHistoryManager {
   private static readonly HYDRATION_TIMEOUT_MS = 5000
   private static readonly SESSION_READY_TIMEOUT_MS = 3000
   private static readonly SESSION_READY_POLL_MS = 100
+  private static readonly SCROLL_SAVE_THROTTLE_MS = 1000
 
   private adapter: SiteAdapter
   private settings: Settings["readingHistory"]
 
   private isRecording = false
   private isRestoring = false // 恢复过程中暂停记录
+  private destroyed = false
   private currentSessionId: string | null = null
   private listeningContainer: Element | null = null
   private scrollHandler: ((e: Event) => void) | null = null
@@ -42,6 +44,7 @@ export class ReadingHistoryManager {
   private restoreStateResetTimer: number | null = null
   private restoreToken: string | null = null
   private lastSaveTime = 0
+  private trailingSaveTimer: number | null = null
   private ignoreScrollUntil = 0 // 初始化冷却期
   private positionKeeperRaF = 0 // 位置保持器的动画帧 ID
 
@@ -97,6 +100,7 @@ export class ReadingHistoryManager {
   }
 
   updateSettings(settings: Settings["readingHistory"]) {
+    if (this.destroyed) return
     this.settings = settings
     if (!this.settings.persistence) {
       this.stopRecording()
@@ -110,7 +114,7 @@ export class ReadingHistoryManager {
   }
 
   startRecording(options: { initialCooldownMs?: number } = {}) {
-    if (!this.settings.persistence || this.isRecording) return
+    if (this.destroyed || !this.settings.persistence || this.isRecording) return
     this.isRecording = true
     this.currentSessionId = null
 
@@ -144,6 +148,7 @@ export class ReadingHistoryManager {
   stopRecording() {
     this.isRecording = false
     this.currentSessionId = null
+    this.clearTrailingSaveTimer()
 
     if (this.scrollHandler) {
       if (this.listeningContainer) {
@@ -163,10 +168,17 @@ export class ReadingHistoryManager {
     this.cancelRestore()
   }
 
+  destroy() {
+    if (this.destroyed) return
+    this.destroyed = true
+    this.stopRecording()
+  }
+
   private startUserInteractionTracking() {
     if (this.userInteractionHandler) return
 
     this.userInteractionHandler = (event: Event) => {
+      if (this.destroyed) return
       const isExplicitNavigation = event.type === READING_HISTORY_USER_NAVIGATION_EVENT
 
       // loadHistoryUntil 会派发合成 wheel 事件来触发懒加载，不能把它当作用户输入。
@@ -207,6 +219,16 @@ export class ReadingHistoryManager {
         )
         if (isInsideOphelPanel) return
       }
+
+      // 仅在恢复、冷却、位置锁定、未录制或显式导航时接管；正常阅读滚动不重置 lastSaveTime，避免击穿节流
+      const needsTakeover =
+        isExplicitNavigation ||
+        this.isRestoring ||
+        this.restoreAbortController !== null ||
+        this.positionKeeperRaF !== 0 ||
+        this.ignoreScrollUntil > Date.now() ||
+        !this.isRecording
+      if (!needsTakeover) return
 
       this.ignoreScrollUntil = 0
       this.lastSaveTime = 0
@@ -258,13 +280,20 @@ export class ReadingHistoryManager {
     this.stopPositionKeeper()
   }
 
+  private clearTrailingSaveTimer() {
+    if (this.trailingSaveTimer !== null) {
+      window.clearTimeout(this.trailingSaveTimer)
+      this.trailingSaveTimer = null
+    }
+  }
+
   restartRecording() {
     this.stopRecording()
     this.startRecording()
   }
 
   private handleScroll(e: Event) {
-    if (!this.settings.persistence) return
+    if (this.destroyed || !this.settings.persistence) return
 
     // 如果是滚动事件，过滤非主容器的滚动（例如侧边栏）
     if (e.type === "scroll") {
@@ -277,15 +306,30 @@ export class ReadingHistoryManager {
     }
 
     const now = Date.now()
+    const elapsed = now - this.lastSaveTime
     // 对于 beforeunload 和 visibilitychange 等退出/切台关键事件，绕过节流立即保存
     if (
       e.type === "beforeunload" ||
       e.type === "visibilitychange" ||
-      now - this.lastSaveTime > 1000
+      elapsed >= ReadingHistoryManager.SCROLL_SAVE_THROTTLE_MS
     ) {
+      this.clearTrailingSaveTimer()
       if (this.saveProgress()) {
         this.lastSaveTime = now
       }
+      return
+    }
+
+    // 节流窗口内收到 scroll 时补一次尾随保存，避免停滚或切会话前丢失最终位置
+    if (this.trailingSaveTimer === null) {
+      const remainingMs = Math.max(0, ReadingHistoryManager.SCROLL_SAVE_THROTTLE_MS - elapsed)
+      this.trailingSaveTimer = window.setTimeout(() => {
+        this.trailingSaveTimer = null
+        if (this.destroyed || !this.settings.persistence) return
+        if (this.saveProgress()) {
+          this.lastSaveTime = Date.now()
+        }
+      }, remainingMs)
     }
   }
 
@@ -391,7 +435,7 @@ export class ReadingHistoryManager {
   }
 
   private saveProgress(): boolean {
-    if (!this.isRecording || this.isRestoring) return false
+    if (this.destroyed || !this.isRecording || this.isRestoring) return false
     const sessionId = this.getSessionId()
     // 检查对话一致性：如果当前 URL 的对话 ID 与记录时不一致，说明发生了切换但还没重置
     if (this.currentSessionId && sessionId && sessionId !== this.currentSessionId) {
@@ -451,7 +495,7 @@ export class ReadingHistoryManager {
     onProgress?: (msg: string) => void,
     options: { delayMs?: number } = {},
   ): Promise<boolean> {
-    if (!this.settings.persistence || !this.settings.autoRestore) {
+    if (this.destroyed || !this.settings.persistence || !this.settings.autoRestore) {
       return false
     }
 
@@ -492,7 +536,7 @@ export class ReadingHistoryManager {
 
       if (!data) {
         if (this.prefersContainerScrollRestore()) {
-          console.warn("[Ophel] Reading history restore skipped: no saved position", sessionId)
+          console.debug("[Ophel] Reading history restore skipped: no saved position", sessionId)
         }
         return false
       }
@@ -566,25 +610,32 @@ export class ReadingHistoryManager {
       if (this.restoreAbortController === restoreController) {
         this.restoreAbortController = null
 
-        if (
-          restoredSuccessfully &&
-          !restoreController.signal.aborted &&
-          this.restoredTop !== undefined
-        ) {
-          this.startPositionKeeper(this.restoredTop)
-        } else {
-          this.stopPositionKeeper()
-        }
-
-        this.restoreStateResetTimer = window.setTimeout(() => {
+        if (this.destroyed) {
           this.isRestoring = false
-          this.restoreStateResetTimer = null
-        }, 1000)
+          this.stopPositionKeeper()
+        } else {
+          if (
+            restoredSuccessfully &&
+            !restoreController.signal.aborted &&
+            this.restoredTop !== undefined
+          ) {
+            this.startPositionKeeper(this.restoredTop)
+          } else {
+            this.stopPositionKeeper()
+          }
+
+          this.restoreStateResetTimer = window.setTimeout(() => {
+            this.restoreStateResetTimer = null
+            if (this.destroyed) return
+            this.isRestoring = false
+          }, 1000)
+        }
       }
     }
   }
 
   cleanup() {
+    if (this.destroyed) return
     const days = this.settings.cleanupDays || 7
     getReadingHistoryStore().cleanup(days)
   }
@@ -622,7 +673,7 @@ export class ReadingHistoryManager {
 
     if (!data.type || !this.adapter.restoreScroll) {
       // 旧版本只存了像素位置的记录走到这里：像素在虚拟列表里会落到另一段对话，放弃
-      console.warn(
+      console.debug(
         "[Ophel] Reading history restore skipped: saved position predates stable anchors",
         { top: data.top },
       )
@@ -632,7 +683,7 @@ export class ReadingHistoryManager {
     const isVirtual = await this.waitForVirtualConversation(signal)
     if (signal.aborted) return false
     if (isVirtual) {
-      console.warn(
+      console.debug(
         "[Ophel] Reading history restore skipped: stale anchor inside a virtual conversation",
       )
       return false

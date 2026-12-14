@@ -1611,32 +1611,72 @@
 /* ============= Tooltip 样式 ============= */
 .ophel-tooltip {
   /* 反色派生：浅色主题下为深色气泡（沿用主题墨色），深色主题下自动反转为浅色气泡 */
+  box-sizing: border-box;
   background-color: color-mix(in srgb, var(--gh-text, rgb(24, 24, 28)) 94%, transparent);
   color: var(--gh-bg, #ffffff);
-  padding: 4px 8px;
-  border-radius: 4px;
+  padding: 5px 9px;
+  border-radius: 6px;
   font-size: 12px;
-  line-height: 1.35;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: left;
+  -webkit-font-smoothing: antialiased;
   /* Maximum z-index to escape any stacking context */
   z-index: 2147483647;
   pointer-events: none; /* Don't block mouse */
   white-space: pre-wrap;
   word-wrap: break-word;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
-  border: 1px solid color-mix(in srgb, var(--gh-bg, rgb(255, 255, 255)) 12%, transparent);
-  backdrop-filter: blur(6px);
-  /* Animation */
-  animation: tooltip-fade-in 0.12s ease-out;
+  overflow-wrap: break-word;
+  box-shadow:
+    0 4px 14px -2px rgba(0, 0, 0, 0.22),
+    0 2px 6px -1px rgba(0, 0, 0, 0.12);
+  border: 1px solid color-mix(in srgb, var(--gh-bg, rgb(255, 255, 255)) 14%, transparent);
+  backdrop-filter: blur(8px);
+  /* 测量落位前隐藏且禁动画，消除 (0, 0) 闪现与缩放入场导致的尺寸偏差 */
+  visibility: hidden;
+  opacity: 0;
+  transform: none;
+}
+
+.ophel-tooltip[data-visible="true"] {
+  visibility: visible;
+  opacity: 1;
+  animation: tooltip-fade-in 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ophel-tooltip[data-placement="top"] {
+  --ophel-tooltip-shift-x: 0px;
+  --ophel-tooltip-shift-y: 4px;
+}
+
+.ophel-tooltip[data-placement="bottom"] {
+  --ophel-tooltip-shift-x: 0px;
+  --ophel-tooltip-shift-y: -4px;
+}
+
+.ophel-tooltip[data-placement="left"] {
+  --ophel-tooltip-shift-x: 4px;
+  --ophel-tooltip-shift-y: 0px;
+}
+
+.ophel-tooltip[data-placement="right"] {
+  --ophel-tooltip-shift-x: -4px;
+  --ophel-tooltip-shift-y: 0px;
+}
+
+.ophel-tooltip[data-visible="true"][data-instant="true"] {
+  animation: none;
 }
 
 @keyframes tooltip-fade-in {
   from {
     opacity: 0;
-    transform: scale(0.96);
+    transform: translate3d(var(--ophel-tooltip-shift-x, 0px), var(--ophel-tooltip-shift-y, 0px), 0)
+      scale(0.97);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -2200,12 +2240,27 @@
   padding-right: 22px;
 }
 
-/* 复制按钮：仅在鼠标悬停行或按钮本身获得键盘焦点时显示，点击行不常驻暴露 */
-.outline-item-copy-btn {
+/* 复制按钮定位锚点（移到 Tooltip 触发层，避免绝对定位子元素让触发器塌成 0×0） */
+.outline-item-copy-anchor {
   position: absolute;
   right: 28px;
   top: 50%;
   transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.outline-item:hover .outline-item-copy-anchor,
+.gh-outline-node:hover .outline-item-copy-anchor,
+.outline-item-copy-anchor:focus-within {
+  pointer-events: auto;
+}
+
+/* 复制按钮：仅在鼠标悬停行或按钮本身获得键盘焦点时显示，点击行不常驻暴露 */
+.outline-item-copy-btn {
+  position: relative;
   width: 24px;
   height: 24px;
   padding: 0;
@@ -2224,7 +2279,6 @@
     color 0.2s ease,
     opacity 0.2s ease,
     transform 0.2s ease;
-  z-index: 5;
 }
 
 .outline-item:hover .outline-item-copy-btn,
@@ -2253,7 +2307,7 @@
 
 .outline-item-copy-btn:hover {
   color: var(--gh-border-active);
-  transform: translateY(-50%) scale(1.1);
+  transform: scale(1.1);
 }
 
 .outline-item-copy-btn:focus-visible,
@@ -2360,6 +2414,16 @@
   pointer-events: auto !important;
 }
 
+/* 触屏设备无 hover 能力：Hover 收藏模式回退为常驻可见可点，与默认 always 模式保持同布局 */
+.gh-root.is-touch .gh-panel-bookmark-mode-hover .outline-item-bookmark-wrapper:not(.active) {
+  opacity: 0.25;
+  pointer-events: auto;
+}
+
+.gh-root.is-touch .gh-panel-bookmark-mode-hover .outline-item-text {
+  padding-right: 22px;
+}
+
 .gh-panel-bookmark-mode-hidden .outline-item-bookmark-wrapper {
   display: none !important;
 }
@@ -2374,7 +2438,7 @@
 }
 
 /* Hidden 模式下收藏按钮不渲染，复制按钮移到最右侧，避免右侧留出死区 */
-.gh-panel-bookmark-mode-hidden .outline-item-copy-btn {
+.gh-panel-bookmark-mode-hidden .outline-item-copy-anchor {
   right: 4px;
 }
 
@@ -3227,8 +3291,8 @@
 
 /* 手动锚点清除按钮：悬停时变红危险预警 */
 .quick-btn-group .quick-prompt-btn.manual-anchor-btn.clear-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--gh-error) 15%, transparent) !important;
-  color: var(--gh-error) !important;
+  background: color-mix(in srgb, var(--gh-danger, #ef4444) 15%, transparent) !important;
+  color: var(--gh-text-danger, var(--gh-danger, #ef4444)) !important;
 }
 
 /* 分隔线：两端渐隐的羽化微光 */
@@ -3433,12 +3497,12 @@
 }
 
 .quick-menu-btn.danger {
-  color: var(--gh-error, #ef4444);
+  color: var(--gh-text-danger, var(--gh-danger, #ef4444));
 }
 
 .quick-menu-btn.danger:hover {
-  background: color-mix(in srgb, var(--gh-error) 10%, transparent);
-  color: var(--gh-error, #ef4444);
+  background: color-mix(in srgb, var(--gh-danger, #ef4444) 10%, transparent);
+  color: var(--gh-text-danger, var(--gh-danger, #ef4444));
 }
 
 /* Divider */
@@ -3507,6 +3571,19 @@
 
 .gh-panel-footer-action {
   width: 100%;
+  min-width: 0;
+  padding: 0 6px;
+}
+
+.gh-panel-footer-action > svg {
+  flex-shrink: 0;
+}
+
+.gh-panel-footer-action > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .gh-panel-footer-anchor .anchor-tap-wrapper,
@@ -3883,7 +3960,7 @@
 .gh-onboarding-tour-btn-primary,
 .gh-onboarding-tour-btn-primary:hover {
   background: var(--gh-primary, #4285f4);
-  color: #ffffff;
+  color: var(--gh-text-on-primary, #ffffff);
 }
 
 .gh-onboarding-tour-btn-primary {
@@ -4104,6 +4181,25 @@
   display: none !important;
 }
 
+/* 触屏设备无 hover 能力：卡片底部常驻操作行（不覆盖桌面 hover 规则，且拖拽态仍隐藏） */
+.gh-root.is-touch
+  .prompt-item:not(.dragging):not(.drop-above):not(.drop-below)
+  .prompt-item-actions {
+  position: static !important;
+  display: flex !important;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px !important;
+  margin: 8px 0 0 0 !important;
+  padding: 0 !important;
+  background: none !important;
+}
+
+.gh-root.is-touch .prompt-item .prompt-action-btn {
+  width: 36px;
+  height: 36px;
+}
+
 /* 弹窗动画 */
 @keyframes fadeIn {
   from {
@@ -4178,6 +4274,11 @@
 .prompt-action-btn.active {
   background: color-mix(in srgb, var(--gh-primary, #4285f4) 14%, transparent) !important;
   color: var(--gh-primary-text, var(--gh-primary, #4285f4));
+}
+
+.prompt-action-btn:focus-visible {
+  outline: 2px solid var(--gh-primary, #4285f4);
+  outline-offset: 1px;
 }
 
 .prompt-modal-content {
@@ -4766,7 +4867,7 @@
   margin-top: 8px;
   padding: 8px 20px;
   background: var(--gh-primary, #4285f4);
-  color: white;
+  color: var(--gh-text-on-primary, #ffffff);
   border: none;
   border-radius: 6px;
   font-size: 13px;
@@ -5058,7 +5159,7 @@
 .gh-update-notice-button--primary {
   background: var(--gh-primary, #2563eb);
   box-shadow: 0 8px 20px -6px color-mix(in srgb, var(--gh-primary, #2563eb) 60%, transparent);
-  color: #ffffff;
+  color: var(--gh-text-on-primary, #ffffff);
 }
 
 .gh-update-notice-button--primary:hover {
@@ -5168,7 +5269,7 @@
   font-size: 12px;
   font-weight: 600;
   background: var(--gh-primary, #2563eb);
-  color: #ffffff;
+  color: var(--gh-text-on-primary, #ffffff);
   transition:
     background 0.2s,
     box-shadow 0.2s;
@@ -5284,4 +5385,18 @@
 .gh-hide-scrollbar {
   scrollbar-width: none;
   -ms-overflow-style: none;
+}
+
+/* 主题过渡窗口内冻结 Shadow DOM 过渡并暂停循环动画（使用 paused 保留 tools-spin 等动画进度不重置），
+   置于文件末尾并覆盖带 !important 的 animation 简写（简写会隐式设 play-state: running !important） */
+:host([data-gh-vt]),
+:host([data-gh-vt]) *,
+:host([data-gh-vt]) *::before,
+:host([data-gh-vt]) *::after,
+:host([data-gh-vt]) .quick-btn-group .quick-prompt-btn.tools-trigger-btn.active,
+:host([data-gh-vt]) .quick-prompt-btn.tools-trigger-btn.active,
+:host([data-gh-vt]) .scroll-nav-btn.anchor-btn .anchor-tap-wrapper.is-tapping,
+:host([data-gh-vt]) .quick-prompt-btn .anchor-tap-wrapper.is-tapping {
+  transition: none !important;
+  animation-play-state: paused !important;
 }
