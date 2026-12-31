@@ -10,6 +10,7 @@ import {
   resumeChatGPTNestedThemeObserver,
 } from "~styles/native-theme-adapters/chatgpt"
 import { isInsideOphelUi } from "~utils/dom-toolkit"
+import { getEditorText } from "~utils/editor-text"
 import {
   createExportAssetCollector,
   escapeMarkdownLinkText,
@@ -33,6 +34,7 @@ import {
   type BranchMergeEntry,
 } from "~utils/outline-api-source"
 import { signalReadingHistoryUserNavigation } from "~utils/reading-history-navigation"
+import { runAfterThemeTransition } from "~utils/theme-transition"
 import { hashTextForCache } from "~utils/text-hash"
 import type {
   VirtualOutlinePositionSnapshot,
@@ -49,6 +51,7 @@ import {
   type ExportCollectionReport,
   type ExportConfig,
   type ExportLifecycleContext,
+  type GeneratingCheckOptions,
   type MarkdownFixerConfig,
   type ModelSwitcherConfig,
   type NetworkMonitorConfig,
@@ -182,7 +185,7 @@ const KNOWN_LANGUAGES = new Set([
 
 const CHATGPT_MODEL_LOCK_REENTRY_COOLDOWN_MS = 1_200
 const CHATGPT_HOME_SUBMIT_FORM_SELECTOR =
-  'form[data-chatgpt-composer][data-composer-placement="home"]'
+  'form[data-chatgpt-composer][data-composer-placement="home"], form[data-thread-find-composer="true"][data-composer-placement="home"]'
 
 // ==================== 导出快照 ====================
 // ChatGPT 长对话采用虚拟滚动：滚出视口的消息内容会被卸载，
@@ -559,7 +562,7 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   private getChatGPTConversationId(el: Element): string | null {
-    // [CHATGPT-APP-SHELL]: 优先从新版外层或自身 data-* 属性中提取 conversation ID
+    // 从 App-Shell 节点或自身 data-* 属性中提取 conversation ID
     const closestKey =
       typeof el.closest === "function"
         ? el
@@ -578,7 +581,6 @@ export class ChatGPTAdapter extends SiteAdapter {
       if (match) return match[1]
     }
 
-    // [LEGACY-CHATGPT-V1]: 旧版从 href 属性提取，待新版全量后清理
     const href = el.getAttribute(this.config.conversation.idFrom.attr ?? "href") || ""
     return href.match(new RegExp(this.config.conversation.idFrom.regex, "i"))?.[1] || null
   }
@@ -590,7 +592,7 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   private getChatGPTConversationTitleElement(el: Element): Element | null {
-    // [CHATGPT-APP-SHELL]: 新版在 .sidebar-item 或自身节点上带有 aria-label 标题
+    // App-Shell 在 .sidebar-item 或自身节点上带有 aria-label 标题
     const sidebarItem = el.matches(".sidebar-item") ? el : el.querySelector(".sidebar-item")
     if (sidebarItem?.getAttribute("aria-label")) {
       return sidebarItem
@@ -599,11 +601,9 @@ export class ChatGPTAdapter extends SiteAdapter {
       return el
     }
 
-    // [CHATGPT-APP-SHELL]: 新版跑马灯内容节点
     const marqueeTitle = el.querySelector('[data-marquee-content="true"] [dir="auto"]')
     if (marqueeTitle) return marqueeTitle
 
-    // [LEGACY-CHATGPT-V1]: 旧版标题选择器，待新版全量后清理
     const primarySelector = this.config.conversation.titleSelector
     if (primarySelector) {
       const primary = el.querySelector(primarySelector)
@@ -641,28 +641,12 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   private isChatGPTConversationPinned(el: Element): boolean {
-    // [CHATGPT-APP-SHELL]: 新版通过 data-pinned-content-tab-drop-key 或取消置顶按钮判断
-    const hasPinnedKey =
+    return (
       Boolean(el.getAttribute("data-pinned-content-tab-drop-key")) ||
       (typeof el.closest === "function" &&
         Boolean(el.closest("[data-pinned-content-tab-drop-key]"))) ||
       Boolean(el.querySelector('button[aria-label*="取消置顶"], button[aria-label*="Unpin" i]'))
-    if (hasPinnedKey) {
-      return true
-    }
-
-    // [LEGACY-CHATGPT-V1]: 旧版置顶项不在 #history 内或含有多个 trailing 图标，待全量后清理
-    const privateSelectors = this.config.sitePrivateSelectors
-    const historySelector = this.config.selectors.sidebarScrollContainer
-    const history = historySelector ? document.querySelector(historySelector) : null
-    if (history && !history.contains(el)) {
-      return true
-    }
-
-    const trailingPair = el.querySelector(privateSelectors.conversationPinnedTrailingPair)
-    const trailingIcons =
-      trailingPair?.querySelectorAll(privateSelectors.conversationPinnedTrailingIcon) || []
-    return trailingIcons.length > 1
+    )
   }
 
   getConversationList(): ConversationInfo[] {
@@ -681,21 +665,11 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   getSidebarScrollContainer(): Element | null {
-    // [CHATGPT-APP-SHELL]: 优先匹配新版专用侧边栏滚动容器
-    const newSidebarScroll = document.querySelector("div[data-app-action-sidebar-scroll]")
-    if (newSidebarScroll) return newSidebarScroll
+    const sidebarScroll = document.querySelector(this.config.selectors.sidebarScrollContainer)
+    if (sidebarScroll) return sidebarScroll
 
-    // [LEGACY-CHATGPT-V1]: 侧边栏滚动容器 - 通过 #history 向上查找最近的 nav 元素，待全量后清理
-    const historySelector = this.config.selectors.sidebarScrollContainer
-    const history = historySelector ? document.querySelector(historySelector) : null
-    if (history) {
-      const nav = history.closest("nav")
-      if (nav) return nav
-    }
     const conversationLink = this.getChatGPTConversationLinks()[0]
-    const nav = conversationLink?.closest("nav")
-    if (nav) return nav
-    return null
+    return conversationLink?.closest("nav") || null
   }
 
   getConversationObserverConfig(): ConversationObserverConfig {
@@ -959,7 +933,6 @@ export class ChatGPTAdapter extends SiteAdapter {
   private syncSidebarAfterRemoteDelete(id: string) {
     const row = this.findConversationRow(id)
     if (!row) return
-    // [LEGACY-CHATGPT-V1] li / [CHATGPT-APP-SHELL] [role='listitem']
     const container = row.closest("li, [role='listitem']") || row
     container.remove()
   }
@@ -1131,7 +1104,6 @@ export class ChatGPTAdapter extends SiteAdapter {
     const itemContainer = this.findConversationItemContainer(row, id)
     const rawCandidates = [
       itemContainer,
-      // [LEGACY-CHATGPT-V1] li / [CHATGPT-APP-SHELL] [role='listitem']
       row.closest("li, [role='listitem']"),
       row.parentElement,
       row,
@@ -1186,17 +1158,10 @@ export class ChatGPTAdapter extends SiteAdapter {
         }
       }
 
-      // [LEGACY-CHATGPT-V1]: current.id === "history" 待全量后清理
-      // [CHATGPT-APP-SHELL]: data-app-action-sidebar-scroll
-      if (
-        current.id === "history" ||
-        Boolean(current.getAttribute("data-app-action-sidebar-scroll"))
-      )
-        break
+      if (Boolean(current.getAttribute("data-app-action-sidebar-scroll"))) break
       current = current.parentElement
     }
 
-    // [LEGACY-CHATGPT-V1] li / [CHATGPT-APP-SHELL] [role='listitem']
     return (
       fallback ||
       (row.closest("li, [role='listitem']") as HTMLElement | null) ||
@@ -1228,8 +1193,6 @@ export class ChatGPTAdapter extends SiteAdapter {
 
     const targetRow = this.findConversationRow(id)
 
-    // [LEGACY-CHATGPT-V1]: li 待全量后清理
-    // [CHATGPT-APP-SHELL]: [role="listitem"]
     const owner = button.closest("li, [role='listitem']")
     if (owner) {
       if (targetRow && (owner === targetRow || owner.contains(targetRow))) {
@@ -1474,11 +1437,6 @@ export class ChatGPTAdapter extends SiteAdapter {
           property: "max-width",
           extraCss: "width: 100% !important; min-width: 0 !important;",
         },
-        {
-          selector: privateSelectors.panelLibraryComposerFormWidth,
-          property: "max-width",
-          extraCss: "width: 100% !important; min-width: 0 !important;",
-        },
         ...CHATGPT_NEW_UX_WIDTH_SELECTORS,
         // 避免避让规则里继承的 --thread-content-max-width: 100% 把 DIL 表格拉满
         // container query 容器（issue #1037）；px 目标值原样生效。
@@ -1510,37 +1468,6 @@ export class ChatGPTAdapter extends SiteAdapter {
           insetMode: "edge",
           extraCss:
             "box-sizing: border-box !important; width: 100% !important; max-width: 100% !important; min-width: 0 !important;",
-        },
-        {
-          selector: privateSelectors.panelNewChatHeadingInset,
-          insetMode: "edge",
-          extraCss:
-            "box-sizing: border-box; width: 100% !important; max-width: 100% !important; min-width: 0 !important;",
-        },
-        {
-          selector: privateSelectors.panelThreadInset,
-          insetMode: "edge",
-          extraCss:
-            "box-sizing: border-box; width: 100% !important; max-width: 100% !important; min-width: 0 !important;",
-        },
-        {
-          selector: privateSelectors.panelCanvasDialogInset,
-          applySide: "right",
-          insetMode: "edge",
-          extraCss: "box-sizing: border-box !important; min-width: 0 !important;",
-        },
-        {
-          selector: privateSelectors.panelLibraryShellInset,
-          insetMode: "edge",
-          extraCss: "box-sizing: border-box !important; min-width: 0 !important;",
-        },
-        {
-          selector: privateSelectors.panelLibraryComposerWrapperInset,
-          leftProperty: "left",
-          rightProperty: "right",
-          insetMode: "edge",
-          extraCss:
-            "translate: none !important; transform: none !important; width: auto !important; max-width: none !important; min-width: 0 !important; box-sizing: border-box !important;",
         },
       ],
       defaultWidth: "768px",
@@ -1601,7 +1528,15 @@ export class ChatGPTAdapter extends SiteAdapter {
     return [...this.config.selectors.submitButton]
   }
 
-  private resolveHomeSubmitFormToSuppress(submitButton: HTMLElement): HTMLFormElement | null {
+  private normalizeComposerText(editor: HTMLElement | null): string {
+    return getEditorText(editor)
+      .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
+      .trim()
+  }
+
+  private resolveHomeSubmitTarget(
+    submitButton: HTMLElement,
+  ): { button: HTMLElement; homeForm: HTMLFormElement } | null {
     const button =
       submitButton.tagName.toUpperCase() === "BUTTON"
         ? submitButton
@@ -1618,34 +1553,65 @@ export class ChatGPTAdapter extends SiteAdapter {
       return null
     }
 
-    return associatedForm
+    return { button, homeForm: associatedForm }
   }
 
   /**
-   * 点击提交按钮。
-   * ChatGPT 新版 App-Shell 首页（data-composer-placement="home"）中，发送按钮的 React onClick
-   * 会直接调用 submitControlPrompt 且未 preventDefault()；同步 JS click() 在非空调用栈上运行，
-   * 浏览器会紧接着同步派发原生 form submit，导致二次空提交并损坏首页草稿锁（#1040）。
-   * 注意：已有会话页（data-composer-placement="thread"）与旧版 composer 依赖 form submit 发送，
-   * 因此仅在首页 composer 的 submit 按钮同步 click 期间临时拦截 form submit，并在 finally 立即移除。
+   * 点击提交按钮（兼容 ChatGPT App-Shell 新旧两版首页提交机制）。
+   * - 旧版首页 bundle（#1040）：发送按钮 onClick 同步调用 submitControlPrompt 清空输入或切换视图，
+   *   但未调用 preventDefault()，导致紧随其后的原生 form submit 触发二次空提交并损坏首页草稿锁。
+   * - 新版首页 bundle（#1162）：与会话页统一改为完全由 <form onSubmit> 提交，按钮 onClick 仅维护焦点。
+   * 因此在同步 click() 触发原生 submit 时，仅当检测到 onClick 已同步消费本次提交（输入框被清空、
+   * 按钮禁用/变形、首页编辑器失活隐藏或路由已离开首页）才拦截重复的 form submit；否则正常放行。
    */
   clickSubmitButton(submitButton: HTMLElement): void {
-    const homeForm = this.resolveHomeSubmitFormToSuppress(submitButton)
-    if (!homeForm) {
+    const target = this.resolveHomeSubmitTarget(submitButton)
+    if (!target) {
       submitButton.click()
       return
     }
 
-    const suppressFormSubmit = (event: Event) => {
+    const { button, homeForm } = target
+    const editor = homeForm.querySelector<HTMLElement>(
+      this.config.sitePrivateSelectors.validTextarea,
+    )
+    const hadEditorTextBeforeClick = this.normalizeComposerText(editor).length > 0
+    const wasEditorVisibleBeforeClick = editor !== null && this.isTextareaVisible(editor)
+    const wasButtonDisabledBeforeClick = this.isSubmitButtonDisabled(button)
+    const wasNewConversationBeforeClick = this.isNewConversation()
+
+    const suppressDuplicateFormSubmit = (event: Event) => {
+      const editorClearedByClick =
+        hadEditorTextBeforeClick && this.normalizeComposerText(editor).length === 0
+      const surfaceHiddenOrDetachedByClick =
+        !homeForm.isConnected ||
+        !button.isConnected ||
+        (wasEditorVisibleBeforeClick && editor !== null && !this.isTextareaVisible(editor))
+      const currentType =
+        (button as Partial<HTMLButtonElement>).type || button.getAttribute("type") || "submit"
+      const buttonDisabledOrMorphedByClick =
+        (!wasButtonDisabledBeforeClick && this.isSubmitButtonDisabled(button)) ||
+        currentType.toLowerCase() !== "submit"
+      const routeLeftHomeByClick = wasNewConversationBeforeClick && !this.isNewConversation()
+
+      if (
+        !editorClearedByClick &&
+        !surfaceHiddenOrDetachedByClick &&
+        !buttonDisabledOrMorphedByClick &&
+        !routeLeftHomeByClick
+      ) {
+        return
+      }
+
       event.preventDefault()
       event.stopImmediatePropagation()
     }
 
-    homeForm.addEventListener("submit", suppressFormSubmit, true)
+    homeForm.addEventListener("submit", suppressDuplicateFormSubmit, true)
     try {
       submitButton.click()
     } finally {
-      homeForm.removeEventListener("submit", suppressFormSubmit, true)
+      homeForm.removeEventListener("submit", suppressDuplicateFormSubmit, true)
     }
   }
 
@@ -1809,10 +1775,6 @@ export class ChatGPTAdapter extends SiteAdapter {
   // ==================== 大纲提取 ====================
 
   getUserQuerySelector(): string {
-    if (this.isCodexTaskPage()) {
-      return `${this.config.selectors.userQuery}, ${this.config.sitePrivateSelectors.codexTaskUserQuery}`
-    }
-
     return this.config.selectors.userQuery
   }
 
@@ -1829,10 +1791,6 @@ export class ChatGPTAdapter extends SiteAdapter {
     `
   }
 
-  private isCodexTaskPage(): boolean {
-    return /^\/(?:s\/cd_[^/]+|codex\/cloud\/tasks\/task_[^/]+)/i.test(window.location.pathname)
-  }
-
   private getDotsOutlineContainer(): HTMLElement | null {
     if (!this.isDotsRoute()) return null
 
@@ -1840,20 +1798,6 @@ export class ChatGPTAdapter extends SiteAdapter {
       document.querySelectorAll(this.config.sitePrivateSelectors.dotsMessageContainer),
     ).filter((el): el is HTMLElement => el instanceof HTMLElement)
     return matches.find((el) => this.isResponseContainerVisible(el)) ?? matches[0] ?? null
-  }
-
-  private getCodexTaskOutlineContainer(): Element | null {
-    if (!this.isCodexTaskPage()) return null
-
-    const markdown = document.querySelector(this.config.sitePrivateSelectors.codexTaskMarkdown)
-    if (!markdown) return null
-
-    const parent = markdown.parentElement
-    if (parent?.querySelector(this.config.sitePrivateSelectors.codexTaskUserQuery)) {
-      return parent
-    }
-
-    return markdown
   }
 
   /**
@@ -1868,6 +1812,7 @@ export class ChatGPTAdapter extends SiteAdapter {
     const matches = Array.from(
       document.querySelectorAll(this.getResponseContainerSelector()),
     ).filter((el): el is HTMLElement => el instanceof HTMLElement)
+    if (matches.length <= 1) return matches[0] ?? null
     return matches.find((el) => this.isResponseContainerVisible(el)) ?? matches[0] ?? null
   }
 
@@ -1884,15 +1829,16 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   /**
-   * 新版界面切换对话会隐藏/替换整个 main surface：观察固定容器会在切换后失效，
-   * 改为观察 body（mutation 回调本身有防抖），保证任何容器替换都能触发大纲刷新。
+   * 收窄观察目标至当前可见的消息容器，避免 OutlineManager / InlineBookmarkManager / QuickQuoteRenderer
+   * 全部挂在 document.body 上响应无关的侧边栏、顶栏、输入框变动。
+   * 对话切换导致 main surface 替换时，由各模块的 EVENT_PAGE_URL_CHANGE 与重绑检查自动切换至新容器。
    */
   getObserveTarget(): Element | null {
-    return document.body
+    return this.findCurrentResponseContainer() || document.querySelector("main") || document.body
   }
 
   private getOutlineExtractionContainer(): Element | null {
-    return this.getCodexTaskOutlineContainer() || this.findCurrentResponseContainer()
+    return this.findCurrentResponseContainer()
   }
 
   private findUserQueryTextContainer(element: Element): {
@@ -3966,16 +3912,13 @@ export class ChatGPTAdapter extends SiteAdapter {
       return signature
     }
 
-    const useContainerScope = needDomWordCount && this.isCodexTaskPage()
     const gapScopeCache = new Map<Element | null, string>()
     const getGapScopeSignature = (gapUserQuery: Element | null): string => {
       const cached = gapScopeCache.get(gapUserQuery)
       if (cached) return cached
       const bucket = gapUserQuery ? assistantsByUserQuery.get(gapUserQuery) ?? [] : []
       const scope =
-        useContainerScope || bucket.length === 0
-          ? getTextSignature(container)
-          : bucket.map(getTextSignature).join("+")
+        bucket.length === 0 ? getTextSignature(container) : bucket.map(getTextSignature).join("+")
       gapScopeCache.set(gapUserQuery, scope)
       return scope
     }
@@ -4019,12 +3962,6 @@ export class ChatGPTAdapter extends SiteAdapter {
               excluded.forEach((el) => el.remove())
               totalText += clone.textContent || ""
             }
-          }
-
-          if (!totalText && this.isCodexTaskPage()) {
-            totalText =
-              container.querySelector(this.config.sitePrivateSelectors.codexTaskMarkdown)
-                ?.textContent || ""
           }
 
           const text = totalText.trim()
@@ -6862,8 +6799,16 @@ export class ChatGPTAdapter extends SiteAdapter {
 
   // ==================== 生成状态检测 ====================
 
-  isGenerating(): boolean {
-    return this.findVisibleElementBySelectors([...this.config.generating.existsSelectors]) !== null
+  isGenerating(options?: GeneratingCheckOptions): boolean {
+    return this.checkGeneratingWithCache(() => {
+      for (const selector of this.config.generating.existsSelectors) {
+        const matched = this.findVisibleElementBySelectors([selector])
+        if (matched) {
+          return { active: true, element: matched, selector }
+        }
+      }
+      return { active: false }
+    }, options)
   }
 
   getStopButtonSelectors(): string[] {
@@ -7210,8 +7155,10 @@ export class ChatGPTAdapter extends SiteAdapter {
       const resolvedMode: "light" | "dark" =
         targetMode === "system" ? this.resolveSystemThemeMode() : targetMode
 
-      // 1. 写入 codex_appearance_theme Cookie 持久化主题偏好（"system" / "dark" / "light"）
-      this.writeThemeCookie(targetMode)
+      // 1. 写入 codex_appearance_theme Cookie 持久化主题偏好（过渡窗口内延后至动画结束后再同步写 Cookie IPC）
+      runAfterThemeTransition(() => {
+        this.writeThemeCookie(targetMode)
+      }, "cookie:codex_appearance_theme")
 
       // 2. 即时视觉变化
       applyChatGPTThemeMode(resolvedMode)

@@ -19,9 +19,9 @@
     반짝이는 생각들이 질서 속에서 자유롭게 흐르게 하세요
   </p>
   
-  <p align="center" style="font-size: 12px; color: #555;">👇 데모: "무한 스크롤 채팅 기록"에서 "탐색 가능한 AI 문서"로</p>
+  <sub>👇 데모: "무한 스크롤 채팅 기록"에서 "탐색 가능한 AI 문서"로</sub>
 
-<img width="1280" height="720" alt="ophel-demo-ko" src="https://github.com/user-attachments/assets/48d1b3dd-fc6b-44e1-b5d4-0694f97f5af9" />
+  <img width="1280" height="720" alt="ophel-demo-ko" src="https://github.com/user-attachments/assets/48d1b3dd-fc6b-44e1-b5d4-0694f97f5af9" />
 
   <p>
     <strong><em>AI 채팅을 처음으로 정리 가능한 워크플로우로 만듭니다</em></strong><br/>
@@ -49,7 +49,7 @@
     <a href="https://yuanbao.tencent.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/yuanbao.svg" alt="Yuanbao"/></a>
     <a href="https://ima.qq.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/ima.svg" alt="ima"/></a>
     <br />
-    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/더%20많은%20사이트-플러그인%20방식%20·%20플러그%20앤%20플레이-B8860B?style=flat" alt="플러그인 방식 사이트 어댑터: 더 많은 사이트, 플러그 앤 플레이"/></a>
+    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/30%2B%20플랫폼-플러그인%20방식%20·%20플러그%20앤%20플레이-B8860B?style=flat" alt="30+ AI 플랫폼: 플러그인 방식 사이트 어댑터, 플러그 앤 플레이"/></a>
     <br/>
     <img src="https://img.shields.io/github/package-json/v/urzeye/ophel?color=blue" alt="Version">
     <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License"></a>
@@ -88,6 +88,8 @@
 
 > 학습·연구, 요구사항 분석, 코드 토론, 콘텐츠 제작 등 ‘구조, 질서, 재사용’이 필요한 모든 AI 대화 시나리오에 적합합니다.
 
+https://github.com/user-attachments/assets/02601133-f5da-4ae1-b957-f78c6c22cc04
+
 <table>
   <thead>
     <tr>
@@ -114,7 +116,7 @@
     </tr>
     <tr>
       <td>🧩 <a href="https://ophel.app/docs/enhancements/site-extensions">사이트 어댑터</a></td>
-      <td>15개 주요 AI 사이트용 내장 어댑터; “사이트 팩”에서 어댑터 팩을 온라인으로 설치해 <strong>더 많은 사이트를 핫스왑으로 지원</strong>하며, 내장 사이트 변경 시 클라우드 업데이트로 자동 수정</td>
+      <td><strong>30+ AI 플랫폼</strong> 지원(16개 주요 사이트 내장, “사이트 팩”에서 어댑터 팩을 온라인으로 설치해 <strong>더 많은 사이트를 핫스왑으로 확장</strong>), 내장 사이트 변경 시 클라우드 업데이트로 자동 수정</td>
     </tr>
     <tr>
       <td>🔍 <a href="https://ophel.app/docs/features/global-search">글로벌 검색</a></td>
@@ -267,6 +269,14 @@
       <sub><b>**然</b></sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" valign="top" width="14.28%">
+      <a href="https://github.com/wren2023">
+        <img src="https://avatars.githubusercontent.com/u/137838667?v=4" width="84px;" alt="wren2023" /><br />
+        <sub><b>wren2023</b></sub>
+      </a>
+    </td>
+  </tr>
   </tbody>
 </table>
 
@@ -413,6 +423,7 @@ pnpm serve:userscript:assets   # 아이콘/스타일 등 정적 어셋을 로컬
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/Piracola"><img src="https://avatars.githubusercontent.com/u/116626041?v=4&size=80" width="80" height="80" alt="Cola"/></a><br /><a href="https://github.com/Piracola"><sub><b>Cola</b></sub></a><br /><span title="Code">💻</span></td>
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/Silvertraces"><img src="https://avatars.githubusercontent.com/u/75523019?v=4&size=80" width="80" height="80" alt="Silvertraces"/></a><br /><a href="https://github.com/Silvertraces"><sub><b>Silvertraces</b></sub></a><br /><span title="Ideas, Planning, & Feedback">🤔</span></td>
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/fgyuuang"><img src="https://avatars.githubusercontent.com/u/49341249?v=4&size=80" width="80" height="80" alt="lightning"/></a><br /><a href="https://github.com/fgyuuang"><sub><b>lightning</b></sub></a><br /><span title="Code">💻</span></td>
+      <td align="center" valign="top" width="12.5%"><a href="https://github.com/vuducmynh"><img src="https://avatars.githubusercontent.com/u/98868553?v=4&size=80" width="80" height="80" alt="Vũ Đức Minh"/></a><br /><a href="https://github.com/vuducmynh"><sub><b>Vũ Đức Minh</b></sub></a><br /><span title="Code">💻</span></td>
     </tr>
   </tbody>
 </table>
@@ -434,6 +445,7 @@ pnpm serve:userscript:assets   # 아이콘/스타일 등 정적 어셋을 로컬
    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=urzeye/ophel&type=date&legend=top-left&sealed_token=eJUyyO8MegbZbTgroJLGXEM4laGqNGoI3y8hdCX-ji_l03FqCJn_zAkBNH3oNKTV9o3YacvQm6oNXJH9Eqrs8WpqIhnLy-IyjmNxbPOLxITble3OQDiztg" />
  </picture>
 </a>
+<p><em>모든 질문에 발자취를.</em></p>
 <p>
   Made with ❤️ by <a href="https://github.com/urzeye">urzeye</a>
   <span aria-hidden="true"> · </span>

@@ -9,6 +9,80 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 🐛 Bug Fixes
+
+- **Sending messages on ChatGPT new chat** — Fixed an issue on ChatGPT's new chat page where Ctrl + Enter did not send the first message in Ctrl + Enter mode and one-click prompt sending could stall or fail. (#1162, #1163)
+
+---
+
+## [1.3.15][1.3.15] - 2026-12-29
+
+### 🐛 Bug Fixes
+
+- **Repeated initial conversation sync** — Fixed an issue where large accounts restarted initial conversation sync from scratch on every reload after hitting the sync limit or clicking "Stop sync". (#1159, #1160)
+- **Hidden quick buttons intercepting input** — Fixed an issue where hidden quick buttons could still show tooltips, block page clicks, or be dragged while the panel was open with "Hide quick buttons when panel is open" enabled. (#1151, #1161)
+
+---
+
+## [1.3.14][1.3.14] - 2026-12-25
+
+### 🚀 New Features
+
+- **Vietnamese interface support** — Added Vietnamese across the browser extension and userscript, with automatic browser language matching and manual selection in the language menu. (#1152, #1155, @vuducmynh)
+
+### 🐛 Bug Fixes
+
+- **Truncated replies in Gemini new UI** — Fixed an issue where enabling Markdown Bold Fix on Gemini's new interface could leave paragraphs incomplete during streaming. (#1150, #1153)
+- **Violentmonkey userscript compatibility** — Fixed an issue in Violentmonkey where the panel and welcome modal disappeared right after opening a page, alongside WebDAV automatic backup and remote site config errors. (#1157, #1158)
+
+---
+
+## [1.3.13][1.3.13] - 2026-12-22
+
+### 🐛 Bug Fixes
+
+- **Tab status and notifications when switching chats** — Fixed an issue where switching to another conversation mid-reply left the tab stuck on the completed icon or missed background completion notifications. (#1145)
+- **Newline on Enter in Gemini new UI** — Fixed an issue where pressing Enter to insert a newline cleared the input box in Ctrl + Enter send mode on Gemini's new interface. (#1146, #1147)
+
+---
+
+## [1.3.12][1.3.12] - 2026-12-17
+
+### ✨ Improvements
+
+- **Disable redundant Mermaid rendering on Gemini and AI Studio** — Both sites now render Mermaid diagrams natively, so Ophel no longer runs its fallback renderer there to avoid conflicting with native charts. (#1141)
+
+### 🐛 Bug Fixes
+
+- **Gemini new UI compatibility** — Adapted to Gemini's new interface to restore outlines, top and bottom scrolling, inline bookmarks, prompt insertion and clearing, Page Width, Clean Mode, host theme sync, and conversation export. (#1140, #1141)
+- **Gemini new UI sidebar sync and completion status** — Fixed sidebar conversation sync stalling as incomplete and tab titles staying stuck on the generating indicator after replies finish on Gemini's new interface. (#1141)
+- **Batch Add to Queue preview numbering** — Fixed an issue where the Preview list in Batch Add to Queue did not display item numbers on Claude, ChatGPT, and similar sites. (#1121, #1142)
+
+---
+
+## [1.3.11][1.3.11] - 2026-12-16
+
+### ✨ Improvements
+
+- **Long-conversation and streaming performance** — Reduced redundant layout and update work during panel dragging, theme switching, streaming replies, and long-list scrolling, easing frame drops and lag in long ChatGPT and Gemini chats. (#1138)
+
+### 🐛 Bug Fixes
+
+- **ChatGPT Zen Mode and disclaimer hiding** — Fixed an issue where Zen Mode failed to collapse the sidebar and Clean Mode no longer hid the bottom disclaimer after ChatGPT's interface update. (#1136)
+- **Grok theme, width, and outline** — Fixed an issue where theme switching, Page Width, Smart Avoidance composer alignment, sidebar theme background, and reply export stopped working after Grok's rewrite, and removed the stray "You" label on user questions in the outline. (#1136)
+- **DeepSeek send and generation detection** — Fixed an issue where send button availability and in-progress stop detection stopped matching after DeepSeek's button update. (#1136)
+- **Gemini thinking blocks** — Fixed an issue where Gemini's updated thinking blocks did not follow Page Width and were not excluded from outlines and conversation export. (#1136)
+- **AI Studio Run button and thinking steps** — Fixed an issue where the Run button could not be matched when submitting and updated thinking steps affected word counts and exported replies. (#1136)
+- **Z.ai layout and Clean Mode** — Fixed an issue where new-chat Smart Avoidance, home input width, User Query Width, and Clean Mode footer hiding stopped working after Z.ai's update. (#1136)
+- **Qwen Studio model lock and sidebar scrolling** — Fixed an issue where current model detection, automatic model locking, and sidebar auto-scrolling stopped working after Qwen Studio's model selector update. (#1136)
+- **Yuanbao model switcher and stop detection** — Fixed an issue where the model selector trigger and in-progress stop detection stopped working after Yuanbao's interface update. (#1136)
+- **Doubao sidebar conversation titles** — Fixed an issue where conversation titles could no longer be extracted reliably after Doubao updated its sidebar list markup. (#1136)
+- **ChatGLM new chat entry and avoidance** — Fixed an issue where opening a new chat jumped to an outdated page that triggered verification, and updated Smart Avoidance for the new home page. (#1136)
+- **Qianwen stop button detection** — Fixed an issue where the in-progress stop button and generation status could no longer be detected after Qianwen's interface update. (#1136)
+- **Claude Page Width and Zen Mode** — Fixed an issue where Page Width adjustment, Zen Mode sidebar collapse, and reply recognition stopped working after Claude's interface update. (#1136)
+- **Kimi Sidebar Conversations and Input Width** — Fixed an issue where sidebar conversation titles and composer width adjustment stopped working after Kimi's interface update. (#1136)
+- **Muse side chat panel** — Fixed an issue where the Muse SitePack only activated on the main chat and did not show the panel in side chats. (#1137, #1139)
+
 ---
 
 ## [1.3.10][1.3.10] - 2026-12-13
@@ -1837,6 +1911,11 @@ This is the first official release of Ophel, providing comprehensive enhancement
 
 ---
 
+[1.3.15]: https://github.com/urzeye/ophel/releases/tag/v1.3.15
+[1.3.14]: https://github.com/urzeye/ophel/releases/tag/v1.3.14
+[1.3.13]: https://github.com/urzeye/ophel/releases/tag/v1.3.13
+[1.3.12]: https://github.com/urzeye/ophel/releases/tag/v1.3.12
+[1.3.11]: https://github.com/urzeye/ophel/releases/tag/v1.3.11
 [1.3.10]: https://github.com/urzeye/ophel/releases/tag/v1.3.10
 [1.3.9]: https://github.com/urzeye/ophel/releases/tag/v1.3.9
 [1.3.8]: https://github.com/urzeye/ophel/releases/tag/v1.3.8

@@ -19,9 +19,9 @@
     讓那些閃光的思考在秩序中自由流動
   </p>
   
-  <p align="center" style="font-size: 12px; color: #555;">👇 Demo: 從“無限滾動的聊天記錄”，到“可導航的 AI 文檔”</p>
+  <sub>👇 Demo: 從“無限滾動的聊天記錄”，到“可導航的 AI 文檔”</sub>
 
-<img width="1280" height="720" alt="ophel-demo-zh-TW" src="https://github.com/user-attachments/assets/87bcc70c-90f1-414f-87fa-3292e431b01d" />
+  <img width="1280" height="720" alt="ophel-demo-zh-TW" src="https://github.com/user-attachments/assets/87bcc70c-90f1-414f-87fa-3292e431b01d" />
 
   <p>
     <strong><em>它讓 AI 對話第一次成為可組織的工作流</em></strong><br/>
@@ -49,7 +49,7 @@
     <a href="https://yuanbao.tencent.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/yuanbao.svg" alt="Yuanbao"/></a>
     <a href="https://ima.qq.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/ima.svg" alt="ima"/></a>
     <br />
-    <a href="https://ophel.app/docs/zh/enhancements/site-extensions"><img src="https://img.shields.io/badge/更多站點-插件式適配·即插即用-B8860B?style=flat" alt="插件式站點適配：更多站點，即插即用"/></a>
+    <a href="https://ophel.app/docs/zh/enhancements/site-extensions"><img src="https://img.shields.io/badge/30%2B%20平台-插件式適配·即插即用-B8860B?style=flat" alt="30+ AI 平台：插件式站點適配，即插即用"/></a>
     <br/>
     <img src="https://img.shields.io/github/package-json/v/urzeye/ophel?color=blue" alt="Version">
     <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License"></a>
@@ -88,6 +88,8 @@
 
 > 適用於學習研究、需求分析、程式碼討論、內容創作等一切需要「結構、秩序與復用」的 AI 對話場景。
 
+https://github.com/user-attachments/assets/63206f7d-eee7-4986-8675-914a92976290
+
 <table>
   <thead>
     <tr>
@@ -114,7 +116,7 @@
     </tr>
     <tr>
       <td>🧩 <a href="https://ophel.app/docs/zh/enhancements/site-extensions">站點適配</a></td>
-      <td>內建 15 個主流 AI 站點適配；「適配中心」可線上安裝適配包、<strong>熱插拔擴展更多站點</strong>，支援雲端更新自動修復</td>
+      <td>支援 <strong>30+ AI 平台</strong>（內建 16 個主流站點，「適配中心」可線上安裝適配包、<strong>熱插拔擴展更多站點</strong>），支援雲端更新自動修復</td>
     </tr>
     <tr>
       <td>🔍 <a href="https://ophel.app/docs/zh/features/global-search">全域搜尋</a></td>
@@ -267,6 +269,14 @@
       <sub><b>**然</b></sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" valign="top" width="14.28%">
+      <a href="https://github.com/wren2023">
+        <img src="https://avatars.githubusercontent.com/u/137838667?v=4" width="84px;" alt="wren2023" /><br />
+        <sub><b>wren2023</b></sub>
+      </a>
+    </td>
+  </tr>
   </tbody>
 </table>
 
@@ -310,7 +320,6 @@
       <sub><b>愛發電</b></sub>
     </td>
   </tr>
-  </tbody>
 </table>
 
 ## 🤝 參與共建
@@ -414,6 +423,7 @@ pnpm serve:userscript:assets   # 本地啟動伺服器提供圖示/樣式等靜�
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/Piracola"><img src="https://avatars.githubusercontent.com/u/116626041?v=4&size=80" width="80" height="80" alt="Cola"/></a><br /><a href="https://github.com/Piracola"><sub><b>Cola</b></sub></a><br /><span title="Code">💻</span></td>
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/Silvertraces"><img src="https://avatars.githubusercontent.com/u/75523019?v=4&size=80" width="80" height="80" alt="Silvertraces"/></a><br /><a href="https://github.com/Silvertraces"><sub><b>Silvertraces</b></sub></a><br /><span title="Ideas, Planning, & Feedback">🤔</span></td>
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/fgyuuang"><img src="https://avatars.githubusercontent.com/u/49341249?v=4&size=80" width="80" height="80" alt="lightning"/></a><br /><a href="https://github.com/fgyuuang"><sub><b>lightning</b></sub></a><br /><span title="Code">💻</span></td>
+      <td align="center" valign="top" width="12.5%"><a href="https://github.com/vuducmynh"><img src="https://avatars.githubusercontent.com/u/98868553?v=4&size=80" width="80" height="80" alt="Vũ Đức Minh"/></a><br /><a href="https://github.com/vuducmynh"><sub><b>Vũ Đức Minh</b></sub></a><br /><span title="Code">💻</span></td>
     </tr>
   </tbody>
 </table>
@@ -422,9 +432,6 @@ pnpm serve:userscript:assets   # 本地啟動伺服器提供圖示/樣式等靜�
 <!-- prettier-ignore-end -->
 
 <!-- ALL-CONTRIBUTORS-LIST:END -->
-
-
-</table>
 
 ## ⭐ Star History
 
@@ -436,6 +443,7 @@ pnpm serve:userscript:assets   # 本地啟動伺服器提供圖示/樣式等靜�
    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=urzeye/ophel&type=date&legend=top-left&sealed_token=eJUyyO8MegbZbTgroJLGXEM4laGqNGoI3y8hdCX-ji_l03FqCJn_zAkBNH3oNKTV9o3YacvQm6oNXJH9Eqrs8WpqIhnLy-IyjmNxbPOLxITble3OQDiztg" />
  </picture>
 </a>
+<p><em>凡所問，皆有跡。</em></p>
 <p>
   Made with ❤️ by <a href="https://github.com/urzeye">urzeye</a>
   <span aria-hidden="true"> · </span>

@@ -56,6 +56,7 @@ import {
   MSG_CLEAR_ALL_DATA,
 } from "~utils/messaging"
 import { showToast } from "~utils/toast"
+import { insertEditorNewLine } from "~utils/editor-newline"
 import { setLanguage, t } from "~utils/i18n"
 import { getHighlightStyles, renderMarkdown } from "~utils/markdown"
 import { createSafeHTML } from "~utils/trusted-types"
@@ -3356,44 +3357,6 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   useEffect(() => {
     if (!adapter || !promptManager || !adapter.supportsPromptSubmit()) return
 
-    const insertNewLine = (editor: HTMLElement) => {
-      if (editor instanceof HTMLTextAreaElement) {
-        const start = editor.selectionStart ?? editor.value.length
-        const end = editor.selectionEnd ?? editor.value.length
-        editor.setRangeText("\n", start, end, "end")
-        editor.dispatchEvent(new Event("input", { bubbles: true }))
-        return
-      }
-
-      if (editor.getAttribute("contenteditable") !== "true") return
-
-      editor.focus()
-
-      const shiftEnterEvent: KeyboardEventInit = {
-        key: "Enter",
-        code: "Enter",
-        keyCode: 13,
-        which: 13,
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-        shiftKey: true,
-      }
-
-      const beforeHTML = editor.innerHTML
-      editor.dispatchEvent(new KeyboardEvent("keydown", shiftEnterEvent))
-      editor.dispatchEvent(new KeyboardEvent("keypress", shiftEnterEvent))
-      editor.dispatchEvent(new KeyboardEvent("keyup", shiftEnterEvent))
-
-      // Fallback for editors that ignore synthetic keyboard events.
-      if (editor.innerHTML === beforeHTML) {
-        if (!document.execCommand("insertLineBreak")) {
-          document.execCommand("insertParagraph")
-        }
-        editor.dispatchEvent(new Event("input", { bubbles: true }))
-      }
-    }
-
     const handleKeydown = (e: KeyboardEvent) => {
       if (!e.isTrusted) return
       if (e.key !== "Enter") return
@@ -3447,7 +3410,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         e.preventDefault()
         e.stopPropagation()
         e.stopImmediatePropagation()
-        insertNewLine(editor)
+        insertEditorNewLine(editor)
       }
     }
 
@@ -3665,6 +3628,42 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     />
   )
 
+  const handleMainPanelClose = useCallback(() => {
+    if (isPanelDrawer) {
+      closeDrawer()
+      return
+    }
+    hideLauncherPeek()
+    hideEdgePeek()
+    persistPanelExpanded(false)
+  }, [closeDrawer, hideEdgePeek, hideLauncherPeek, isPanelDrawer, persistPanelExpanded])
+
+  const handleMainPanelUnsnap = useCallback(() => {
+    setEdgeSnapState(null)
+    hideEdgePeek()
+  }, [hideEdgePeek])
+
+  const handleQuickButtonsToolsSettings = useCallback(() => {
+    // 打开 SettingsModal 并跳转到工具箱设置 Tab
+    openSettingsModal()
+    // 延迟发送导航事件，确保 Modal 已挂载
+    setTimeout(() => {
+      window.dispatchEvent(
+        new CustomEvent("ophel:navigateSettingsPage", {
+          detail: { page: "general", subTab: "toolsMenu" },
+        }),
+      )
+    }, 50)
+  }, [openSettingsModal])
+
+  const handleQuickButtonsCleanup = useCallback(() => {
+    if (ghostBookmarkCount === 0) {
+      showToast(t("floatingToolbarClearGhostEmpty"))
+      return
+    }
+    setIsFloatingToolbarClearOpen(true)
+  }, [ghostBookmarkCount])
+
   if (!adapter || !promptManager || !conversationManager || !outlineManager) {
     return null
   }
@@ -3711,15 +3710,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         onNavigate={handlePanelNavigate}
         isLauncherPeeking={!isPanelDrawer && isLauncherPeeking}
         launcherPeekAnchorRect={launcherPeekAnchorRect}
-        onClose={
-          isPanelDrawer
-            ? closeDrawer
-            : () => {
-                hideLauncherPeek()
-                hideEdgePeek()
-                persistPanelExpanded(false)
-              }
-        }
+        onClose={handleMainPanelClose}
         promptManager={promptManager}
         conversationManager={conversationManager}
         outlineManager={outlineManager}
@@ -3730,17 +3721,12 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         onPromptSelect={handlePromptSelect}
         edgeSnapState={isPanelDrawer ? null : edgeSnapState}
         isEdgePeeking={!isPanelDrawer && isEdgePeeking}
-        onEdgeSnap={(side) => setEdgeSnapState(side)}
-        onUnsnap={() => {
-          setEdgeSnapState(null)
-          hideEdgePeek()
-        }}
+        onEdgeSnap={setEdgeSnapState}
+        onUnsnap={handleMainPanelUnsnap}
         onInteractionStateChange={handlePanelInteractionChange}
         isHoverWidthSettingsPreviewActive={isHoverWidthSettingsPreviewActive}
         hoverWidthReleaseToken={hoverWidthReleaseToken}
-        onOpenSettings={() => {
-          openSettingsModal()
-        }}
+        onOpenSettings={openSettingsModal}
         hasUnseenReleaseNotes={
           canShowCurrentReleaseNotes &&
           Boolean(releaseNotesMarkdown.trim()) &&
@@ -3768,27 +3754,10 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         onExport={handleFloatingToolbarExport}
         onMove={handleFloatingToolbarMoveToFolder}
         onSetTag={handleFloatingToolbarSetTag}
-        onScrollLock={() => handleToggleScrollLock()}
-        onSettings={() => {
-          // 打开 SettingsModal 并跳转到工具箱设置 Tab
-          openSettingsModal()
-          // 延迟发送导航事件，确保 Modal 已挂载
-          setTimeout(() => {
-            window.dispatchEvent(
-              new CustomEvent("ophel:navigateSettingsPage", {
-                detail: { page: "general", subTab: "toolsMenu" },
-              }),
-            )
-          }, 50)
-        }}
+        onScrollLock={handleToggleScrollLock}
+        onSettings={handleQuickButtonsToolsSettings}
         scrollLocked={isScrollLockActive}
-        onCleanup={() => {
-          if (ghostBookmarkCount === 0) {
-            showToast(t("floatingToolbarClearGhostEmpty"))
-            return
-          }
-          setIsFloatingToolbarClearOpen(true)
-        }}
+        onCleanup={handleQuickButtonsCleanup}
         onGlobalSearch={openGlobalSettingsSearch}
         onModelLockToggle={handleModelLockToggle}
         isModelLocked={isModelLocked}

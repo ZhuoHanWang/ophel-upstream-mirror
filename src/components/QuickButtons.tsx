@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useShallow } from "zustand/react/shallow"
 
 import {
   createFeatureCapabilitiesFromSignature,
@@ -20,7 +21,7 @@ import {
 import type { ThemeTransitionOrigin } from "~core/theme-manager"
 import { anchorStore, withAnchorOp } from "~stores/anchor-store"
 import type { OutlineManager } from "~core/outline-manager"
-import { useOutlineNavigation } from "~hooks/useOutlineNavigation"
+import { useHasOutlineAnchor, useOutlineNavigationContext } from "~hooks/useOutlineNavigation"
 import { useSettingsStore } from "~stores/settings-store"
 import { loadHistoryUntil } from "~utils/history-loader"
 import { OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS, hasOphelEdgePeekOverlay } from "~utils/dom-toolkit"
@@ -33,6 +34,7 @@ import {
   type QuickButtonsPosition,
 } from "~utils/storage"
 import { showToast } from "~utils/toast"
+import { isThemeTransitionActive } from "~utils/theme-transition"
 
 interface QuickButtonsProps {
   outlineManager?: OutlineManager | null
@@ -112,7 +114,7 @@ const TOOLS_MENU_CAPABILITY_REQUIREMENTS: Partial<Record<ToolsMenuId, SitePackCa
   [TOOLS_MENU_IDS.CLEANUP]: "outline",
 }
 
-export const QuickButtons: React.FC<QuickButtonsProps> = ({
+const QuickButtonsComponent: React.FC<QuickButtonsProps> = ({
   outlineManager,
   adapter,
   isPanelExpanded,
@@ -143,20 +145,63 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     }
   }, [])
 
-  const { settings, updateNestedSetting } = useSettingsStore()
-  const currentSettings = settings || DEFAULT_SETTINGS
-  const quickButtonsSettings = currentSettings.quickButtons || DEFAULT_SETTINGS.quickButtons
-  const collapsedButtonsOrder = useMemo(
-    () => quickButtonsSettings.collapsed || [],
-    [quickButtonsSettings.collapsed],
+  const siteSettingsKey = adapter?.getSiteSettingsKey() || "_default"
+  const updateNestedSetting = useSettingsStore((s) => s.updateNestedSetting)
+  const {
+    language: _language,
+    collapsedSignature,
+    toolsMenuSignature,
+    quickButtonsOpacityRaw,
+    persistedPosXRatio,
+    persistedPosYRatio,
+    proximityRadius,
+    hideWhenPanelOpen,
+    quickButtonsSide,
+    panelMode,
+    globalSearchEnabled,
+    siteThemeMode,
+    zenModeEnabled,
+  } = useSettingsStore(
+    useShallow((state) => {
+      const s = state.settings || DEFAULT_SETTINGS
+      const qb = s.quickButtons || DEFAULT_SETTINGS.quickButtons
+      const collapsed = qb.collapsed || []
+      return {
+        language: s.language,
+        collapsedSignature: collapsed.map((item) => `${item.id}:${item.enabled ? 1 : 0}`).join(","),
+        toolsMenuSignature: qb.toolsMenu ? qb.toolsMenu.join(",") : null,
+        quickButtonsOpacityRaw: qb.opacity ?? 1,
+        persistedPosXRatio: qb.position?.xRatio ?? null,
+        persistedPosYRatio: qb.position?.yRatio ?? null,
+        proximityRadius: qb.proximityRadius ?? 150,
+        hideWhenPanelOpen: qb.hideWhenPanelOpen ?? DEFAULT_SETTINGS.quickButtons.hideWhenPanelOpen,
+        quickButtonsSide: s.panel?.defaultPosition ?? "right",
+        panelMode: s.panel?.panelMode ?? "floating",
+        globalSearchEnabled: s.globalSearch?.enabled ?? true,
+        siteThemeMode: getSiteTheme(s, siteSettingsKey).mode,
+        zenModeEnabled: getSiteZenMode(s, siteSettingsKey).enabled,
+      }
+    }),
   )
-  const quickButtonsSide = currentSettings.panel?.defaultPosition ?? "right"
+  void _language
+  const collapsedButtonsOrder = useMemo(() => {
+    void collapsedSignature
+    return (useSettingsStore.getState().settings || DEFAULT_SETTINGS).quickButtons?.collapsed || []
+  }, [collapsedSignature])
+  const toolsMenuIds = useMemo(
+    () => (toolsMenuSignature === null ? null : toolsMenuSignature.split(",").filter(Boolean)),
+    [toolsMenuSignature],
+  )
   const quickButtonsPositionStyle =
     quickButtonsSide === "left" ? { left: "16px", right: "auto" } : { right: "16px", left: "auto" }
-  const quickButtonsOpacity = Math.min(Math.max(quickButtonsSettings.opacity ?? 1, 0.4), 1)
-  const persistedGroupPosition = quickButtonsSettings.position ?? null
-  const proximityRadius = quickButtonsSettings.proximityRadius ?? 150
-  const siteSettingsKey = adapter?.getSiteSettingsKey() || "_default"
+  const quickButtonsOpacity = Math.min(Math.max(quickButtonsOpacityRaw, 0.4), 1)
+  const persistedGroupPosition: QuickButtonsPosition | null = useMemo(
+    () =>
+      persistedPosXRatio !== null && persistedPosYRatio !== null
+        ? { xRatio: persistedPosXRatio, yRatio: persistedPosYRatio }
+        : null,
+    [persistedPosXRatio, persistedPosYRatio],
+  )
   const featureCapabilitiesSignature = getFeatureCapabilitiesSignature(
     adapter?.getFeatureCapabilities() ?? [],
   )
@@ -173,14 +218,14 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
   const isCollapsedButtonSupported = useCallback(
     (id: string) => {
       // 全局搜索功能关闭时隐藏入口按钮
-      if (id === "globalSearch" && !(settings?.globalSearch?.enabled ?? true)) {
+      if (id === "globalSearch" && !globalSearchEnabled) {
         return false
       }
 
       const capability = COLLAPSED_BUTTON_CAPABILITY_REQUIREMENTS[id]
       return !capability || supportsCapability(capability)
     },
-    [supportsCapability, settings?.globalSearch?.enabled],
+    [supportsCapability, globalSearchEnabled],
   )
   const isToolsMenuItemSupported = useCallback(
     (id: ToolsMenuId) => {
@@ -191,8 +236,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     },
     [supportsCapability, adapter],
   )
-  const siteTheme = getSiteTheme(currentSettings, siteSettingsKey)
-  const resolvedThemeMode = themeMode || (siteTheme.mode === "dark" ? "dark" : "light")
+  const resolvedThemeMode = themeMode || (siteThemeMode === "dark" ? "dark" : "light")
   const panelSparkleColor = resolvedThemeMode === "dark" ? "brand" : "currentColor"
 
   // 工具菜单状态
@@ -261,14 +305,13 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
   const suppressClickRef = useRef(false)
   const positionPersistTimerRef = useRef<number | null>(null)
 
-  // 锚点状态（使用全局存储）
+  // 锚点状态（使用 boolean 订阅，避免大纲跳转修改锚点数值触发 QuickButtons 重渲染）
   const {
-    anchorPosition,
     isSourceNavigation,
     canNavigate,
     navigate: navigateSource,
-  } = useOutlineNavigation(outlineManager)
-  const hasAnchor = anchorPosition !== null
+  } = useOutlineNavigationContext(outlineManager)
+  const hasAnchor = useHasOutlineAnchor(outlineManager)
   const [anchorTapId, setAnchorTapId] = useState(0)
   const [scrollTopTapId, setScrollTopTapId] = useState(0)
   const [scrollBottomTapId, setScrollBottomTapId] = useState(0)
@@ -477,15 +520,10 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     if (isLiquidCollapsed) return false
 
     // 用户开启"面板展开时隐藏快捷按钮组"设置（默认开启）
-    if (
-      (quickButtonsSettings.hideWhenPanelOpen ?? DEFAULT_SETTINGS.quickButtons.hideWhenPanelOpen) &&
-      isPanelExpanded
-    )
-      return true
+    if (hideWhenPanelOpen && isPanelExpanded) return true
 
     // 兜底：当所有按钮均不可见时，自动隐藏空容器
-    const isFloatingOpen =
-      isPanelExpanded && (currentSettings.panel?.panelMode ?? "floating") !== "edge-snap"
+    const isFloatingOpen = isPanelExpanded && panelMode !== "edge-snap"
 
     for (const btnConfig of collapsedButtonsOrder) {
       // manualAnchor 暂时禁用，跳过
@@ -509,10 +547,20 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     isLiquidCollapsed,
     isPanelExpanded,
     collapsedButtonsOrder,
-    currentSettings.panel?.panelMode,
+    panelMode,
     isCollapsedButtonSupported,
-    quickButtonsSettings.hideWhenPanelOpen,
+    hideWhenPanelOpen,
   ])
+
+  const supportsNativeInert = typeof HTMLElement !== "undefined" && "inert" in HTMLElement.prototype
+  const fallbackHiddenDisabled = !supportsNativeInert && isGroupHidden
+  const disableButtonTooltip = isGroupHidden || isDragging || isPressing || isToolsMenuOpen
+
+  useLayoutEffect(() => {
+    const group = groupRef.current
+    if (!group) return
+    group.inert = isGroupHidden
+  }, [isGroupHidden])
 
   // 加载状态
   const [isLoadingHistory, setIsLoadingHistory] = useState(false)
@@ -561,6 +609,10 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
   useEffect(() => {
     return () => {
       clearPositionPersistTimer()
+      if (dragTimerRef.current !== null) {
+        window.clearTimeout(dragTimerRef.current)
+        dragTimerRef.current = null
+      }
     }
   }, [clearPositionPersistTimer])
 
@@ -917,10 +969,11 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     zenMode: (e) => {
       e?.stopPropagation()
       if (!supportsCapability("zen")) return
-      const currentZenMode = getSiteZenMode(settings || DEFAULT_SETTINGS, siteSettingsKey)
+      const latestSettings = useSettingsStore.getState().settings || DEFAULT_SETTINGS
+      const currentZenMode = getSiteZenMode(latestSettings, siteSettingsKey)
       const newZenEnabled = !currentZenMode.enabled
       updateNestedSetting("layout", "zenMode", {
-        ...(settings?.layout?.zenMode ?? {}),
+        ...(latestSettings.layout?.zenMode ?? {}),
         [siteSettingsKey]: { ...currentZenMode, enabled: newZenEnabled },
       })
     },
@@ -945,8 +998,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     const isFloatingToolbarBtn = id === "floatingToolbar"
     const isZenModeBtn = id === "zenMode"
     // Check if Zen mode is active
-    const isZenModeActive =
-      isZenModeBtn && getSiteZenMode(settings || DEFAULT_SETTINGS, siteSettingsKey).enabled
+    const isZenModeActive = isZenModeBtn && zenModeEnabled
 
     // Animation: Active state
     const isActive = isFloatingToolbarBtn ? isToolsMenuOpen : isZenModeActive
@@ -954,8 +1006,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     // panel-only 按钮：面板展开时隐藏
     // hideWhenPanelOpen 按钮：仅在悬浮模式且面板展开时隐藏（edge-snap 模式下始终显示，因为面板收在边缘不便操作）
     // 禁用的按钮：永远隐藏
-    const isFloatingOpen =
-      isPanelExpanded && (settings?.panel?.panelMode ?? "floating") !== "edge-snap"
+    const isFloatingOpen = isPanelExpanded && panelMode !== "edge-snap"
     const shouldHide =
       isDisabled || (isPanelOnly && isPanelExpanded) || (def.hideWhenPanelOpen && isFloatingOpen)
     if (shouldHide) return null
@@ -994,7 +1045,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
         key={id}
         content={tooltipContent}
         placement={quickBtnTooltipPlacement}
-        disabled={isDragging || isPressing || isToolsMenuOpen}>
+        disabled={disableButtonTooltip}>
         <button
           ref={isFloatingToolbarBtn ? toolsTriggerRef : undefined}
           id={id === "theme" ? "quick-theme-btn" : undefined}
@@ -1002,7 +1053,10 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
           style={
             index !== undefined ? ({ "--btn-index": index } as React.CSSProperties) : undefined
           }
-          onClick={(e) => buttonActions[id]?.(e)}
+          onClick={(e) => {
+            if (isGroupHidden) return
+            buttonActions[id]?.(e)
+          }}
           onMouseEnter={(event) => {
             if (!isPanelBtn) return
             onPanelLogoHoverStart?.(event.currentTarget.getBoundingClientRect(), {
@@ -1024,7 +1078,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
                     ? "settings-btn"
                     : undefined
           }
-          disabled={anchorDisabled}>
+          disabled={fallbackHiddenDisabled || anchorDisabled}>
           {isAnchorBtn ? (
             <span
               key={anchorTapId}
@@ -1088,11 +1142,11 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
         <Tooltip
           content={t("setAnchor")}
           placement={quickBtnTooltipPlacement}
-          disabled={isDragging || isPressing || isToolsMenuOpen}>
+          disabled={disableButtonTooltip}>
           <button
             className="quick-prompt-btn manual-anchor-btn set-btn gh-interactive"
-            onClick={setAnchorManually}
-            disabled={!canNavigate}
+            onClick={isGroupHidden ? undefined : setAnchorManually}
+            disabled={fallbackHiddenDisabled || !canNavigate}
             style={
               index !== undefined ? ({ "--btn-index": index } as React.CSSProperties) : undefined
             }>
@@ -1138,8 +1192,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
         if (!isEnabled) return null
 
         if (def.isPanelOnly && isPanelExpanded) return null
-        const isFloatingOpen =
-          isPanelExpanded && (settings?.panel?.panelMode ?? "floating") !== "edge-snap"
+        const isFloatingOpen = isPanelExpanded && panelMode !== "edge-snap"
         if (def.hideWhenPanelOpen && isFloatingOpen) return null
 
         return {
@@ -1203,7 +1256,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     let lastWasSystem = false
 
     // 从设置中获取启用的菜单项，如果没有则使用默认全部显示
-    const enabledIds = quickButtonsSettings.toolsMenu ?? getDefaultToolsMenuIds()
+    const enabledIds = toolsMenuIds ?? getDefaultToolsMenuIds()
     const enabledSet = new Set(enabledIds)
 
     for (const item of TOOLS_MENU_ITEMS) {
@@ -1391,7 +1444,9 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
   }
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isGroupHidden) return
     if (e.button !== 0) return
+    if (pointerIdRef.current !== null) return
     if (!groupRef.current) return
 
     pointerIdRef.current = e.pointerId
@@ -1416,6 +1471,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
   }
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerIdRef.current !== null && e.pointerId !== pointerIdRef.current) return
     if (!dragStartRef.current) return
 
     if (!draggingRef.current) {
@@ -1440,11 +1496,22 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     setGroupPosition(nextPosition)
   }
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerIdRef.current !== null && e.pointerId !== pointerIdRef.current) return
     endDragging()
   }
 
-  const handlePointerLeave = () => {
+  const handleLostPointerCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    // 触屏下子元素隐式捕获转移给外层容器时，子元素的 lostpointercapture 会冒泡到容器，必须过滤
+    if (e.target !== e.currentTarget) return
+    if (e.pointerId !== pointerIdRef.current) return
+    if (draggingRef.current) {
+      endDragging()
+    }
+  }
+
+  const handlePointerLeave = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerIdRef.current !== null && e.pointerId !== pointerIdRef.current) return
     if (draggingRef.current) return
     clearDragTimer()
     setIsPressing(false)
@@ -1455,13 +1522,14 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
 
   const handleClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!suppressClickRef.current) return
+    suppressClickRef.current = false
+    if (e.detail === 0) return
     e.preventDefault()
     e.stopPropagation()
-    suppressClickRef.current = false
   }
 
   const handleContainerMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!groupRef.current || isLiquidCollapsed) return
+    if (!groupRef.current || isLiquidCollapsed || isGroupHidden || isThemeTransitionActive()) return
     const rect = groupRef.current.getBoundingClientRect()
     if (rect.height > 0) {
       const yRatio = (e.clientY - rect.top) / rect.height
@@ -1482,6 +1550,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
+        onLostPointerCapture={handleLostPointerCapture}
         onPointerLeave={handlePointerLeave}
         onMouseMove={handleContainerMouseMove}
         onClickCapture={handleClickCapture}
@@ -1523,3 +1592,5 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     </>
   )
 }
+
+export const QuickButtons = React.memo(QuickButtonsComponent)

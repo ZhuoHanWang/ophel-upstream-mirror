@@ -19,9 +19,9 @@
     煌めく思考を秩序の中で自由に解き放とう
   </p>
   
-  <p align="center" style="font-size: 12px; color: #555;">👇 デモ：「無限スクロールのチャット履歴」から「ナビ可能なAIドキュメント」へ</p>
+  <sub>👇 デモ：「無限スクロールのチャット履歴」から「ナビ可能なAIドキュメント」へ</sub>
 
-<img width="1280" height="720" alt="ophel-demo-ja" src="https://github.com/user-attachments/assets/4362ab9e-8013-4815-8db7-29360029badd" />
+  <img width="1280" height="720" alt="ophel-demo-ja" src="https://github.com/user-attachments/assets/4362ab9e-8013-4815-8db7-29360029badd" />
 
   <p>
     <strong><em>AIチャットを初めて「整理可能なワークフロー」にします</em></strong><br/>
@@ -49,7 +49,7 @@
     <a href="https://yuanbao.tencent.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/yuanbao.svg" alt="Yuanbao"/></a>
     <a href="https://ima.qq.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/ima.svg" alt="ima"/></a>
     <br />
-    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/さらに多くのサイト-プラグイン式・プラグ＆プレイ-B8860B?style=flat" alt="プラグイン式サイトアダプター：さらに多くのサイト、プラグ＆プレイ"/></a>
+    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/30%2B%20プラットフォーム-プラグイン式・プラグ＆プレイ-B8860B?style=flat" alt="30+ AI プラットフォーム：プラグイン式サイトアダプター、プラグ＆プレイ"/></a>
     <br/>
     <img src="https://img.shields.io/github/package-json/v/urzeye/ophel?color=blue" alt="Version">
     <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License"></a>
@@ -88,6 +88,8 @@
 
 > 学習・研究、要件分析、コード議論、コンテンツ制作など、「構造・秩序・再利用」が求められるあらゆる AI 対話シーンに最適です。
 
+https://github.com/user-attachments/assets/02601133-f5da-4ae1-b957-f78c6c22cc04
+
 <table>
   <thead>
     <tr>
@@ -114,7 +116,7 @@
     </tr>
     <tr>
       <td>🧩 <a href="https://ophel.app/docs/enhancements/site-extensions">サイトアダプター</a></td>
-      <td>主要 15 の AI サイト向けアダプターを内蔵。「サイトパック」でアダプターパックをオンラインインストールし、<strong>さらに多くのサイトをホットスワップで拡張</strong>。内蔵サイトの改変はクラウド更新で自動修復</td>
+      <td><strong>30+ の AI プラットフォーム</strong>に対応（主要 16 サイトを内蔵。「サイトパック」でアダプターパックをオンラインインストールし、<strong>さらに多くのサイトをホットスワップで拡張</strong>）。内蔵サイトの改変はクラウド更新で自動修復</td>
     </tr>
     <tr>
       <td>🔍 <a href="https://ophel.app/docs/features/global-search">グローバル検索</a></td>
@@ -267,6 +269,14 @@
       <sub><b>**然</b></sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" valign="top" width="14.28%">
+      <a href="https://github.com/wren2023">
+        <img src="https://avatars.githubusercontent.com/u/137838667?v=4" width="84px;" alt="wren2023" /><br />
+        <sub><b>wren2023</b></sub>
+      </a>
+    </td>
+  </tr>
   </tbody>
 </table>
 
@@ -413,6 +423,7 @@ pnpm serve:userscript:assets   # 静的アセット（アイコン/スタイル�
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/Piracola"><img src="https://avatars.githubusercontent.com/u/116626041?v=4&size=80" width="80" height="80" alt="Cola"/></a><br /><a href="https://github.com/Piracola"><sub><b>Cola</b></sub></a><br /><span title="Code">💻</span></td>
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/Silvertraces"><img src="https://avatars.githubusercontent.com/u/75523019?v=4&size=80" width="80" height="80" alt="Silvertraces"/></a><br /><a href="https://github.com/Silvertraces"><sub><b>Silvertraces</b></sub></a><br /><span title="Ideas, Planning, & Feedback">🤔</span></td>
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/fgyuuang"><img src="https://avatars.githubusercontent.com/u/49341249?v=4&size=80" width="80" height="80" alt="lightning"/></a><br /><a href="https://github.com/fgyuuang"><sub><b>lightning</b></sub></a><br /><span title="Code">💻</span></td>
+      <td align="center" valign="top" width="12.5%"><a href="https://github.com/vuducmynh"><img src="https://avatars.githubusercontent.com/u/98868553?v=4&size=80" width="80" height="80" alt="Vũ Đức Minh"/></a><br /><a href="https://github.com/vuducmynh"><sub><b>Vũ Đức Minh</b></sub></a><br /><span title="Code">💻</span></td>
     </tr>
   </tbody>
 </table>
@@ -434,6 +445,7 @@ pnpm serve:userscript:assets   # 静的アセット（アイコン/スタイル�
    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=urzeye/ophel&type=date&legend=top-left&sealed_token=eJUyyO8MegbZbTgroJLGXEM4laGqNGoI3y8hdCX-ji_l03FqCJn_zAkBNH3oNKTV9o3YacvQm6oNXJH9Eqrs8WpqIhnLy-IyjmNxbPOLxITble3OQDiztg" />
  </picture>
 </a>
+<p><em>すべての問いに、確かな軌跡を。</em></p>
 <p>
   Made with ❤️ by <a href="https://github.com/urzeye">urzeye</a>
   <span aria-hidden="true"> · </span>

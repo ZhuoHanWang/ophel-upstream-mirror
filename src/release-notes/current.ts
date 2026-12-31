@@ -2,11 +2,11 @@
 import type { ReleaseNotesContent } from "./types"
 
 export const currentReleaseNotes = {
-  version: "1.3.10",
-  date: "2026-12-13",
+  version: "1.3.15",
+  date: "2026-12-29",
   notes: {
-    en: "### 🚀 New Features\n\n- **Google AI Mode SitePack** — Added a SitePack for Google Search AI Mode with outlines, top and bottom scrolling, clean conversation export, prompt insertion, and path-scoped custom domain bindings. (#1117)\n\n### ✨ Improvements\n\n- **Prompt Queue removal undo** — Removing a queued prompt or clearing the queue now shows a 5-second countdown undo bar to restore removed prompts in their original order. (#1123)\n\n### 🐛 Bug Fixes\n\n- **ChatGPT New Chat lingering draft** — Fixed an issue where sending a message from a new ChatGPT chat via the send shortcut or prompt actions left the previous prompt in the input box on the next new chat. (#1040, #1118)\n- **ChatGPT conversation export** — Fixed missing earlier messages and incomplete replies when exporting long ChatGPT conversations. (#1125, #1127, @fgyuuang)\n- **ChatGPT long-conversation outline and navigation** — Fixed missing outline entries, jump drift or bounce-back, and highlight mismatches in long ChatGPT conversations so jumping stays locked on the target as replies load. (#1063, #1131)\n- **Prompt queue sending and failure recovery** — Fixed an issue where queued prompts on Gemini and other sites could send out of order, misclick overlay or stop buttons, or stall midway, and failed items now stay visible with retry support. (#1121, #1122, #1124)",
-    zh: "### 🚀 新增功能\n\n- **Google AI 模式适配包** — 新增 Google 搜索 AI 模式适配包，支持大纲导航、去顶部底部、纯净导出与提示词插入，自定义站点域名时也会沿用路径过滤。 (#1117)\n\n### ✨ 功能优化\n\n- **提示词队列移除撤销** — 在提示词队列中移除单条提示词或清空队列后，会显示 5 秒倒计时撤销条，可一键恢复已删内容并保留原有顺序。 (#1123)\n\n### 🐛 问题修复\n\n- **ChatGPT 新对话草稿残留** — 修复在 ChatGPT 新对话中通过发送快捷键或提示词发送消息后，再新建对话时上一条提问仍残留在输入框的问题。 (#1040, #1118)\n- **ChatGPT 对话导出** — 修复导出 ChatGPT 长对话时遗漏早期消息或只保留部分回复的问题。 (#1125, #1127, @fgyuuang)\n- **ChatGPT 长对话大纲与跳转** — 修复 ChatGPT 长对话大纲条目缺失、点击跳转偏移回弹及高亮错乱的问题，滚动或异步展开回复时可稳定定位到目标位置。 (#1063, #1131)\n- **提示词队列发送与失败恢复** — 修复 Gemini 等站点批量排队发送时可能误点队列或停止按钮、乱序发送与中途停滞的问题，发送失败的条目现会保留在列表中支持重试。 (#1121, #1122, #1124)",
+    en: '### 🐛 Bug Fixes\n\n- **Repeated initial conversation sync** — Fixed an issue where large accounts restarted initial conversation sync from scratch on every reload after hitting the sync limit or clicking "Stop sync". (#1159, #1160)\n- **Hidden quick buttons intercepting input** — Fixed an issue where hidden quick buttons could still show tooltips, block page clicks, or be dragged while the panel was open with "Hide quick buttons when panel is open" enabled. (#1151, #1161)',
+    zh: "### 🐛 问题修复\n\n- **首次同步重复循环** — 修复历史对话较多时，首次同步未完成或点击「停止同步」后每次刷新页面都会重新从头同步的问题。 (#1159, #1160)\n- **隐藏态快捷按钮误触** — 修复开启「面板展开时隐藏快捷按钮组」后面板展开期间原位置仍会弹出悬浮提示、拦截页面点击或可被拖动的问题。 (#1151, #1161)",
   },
   fullChangelogUrls: {
     en: "https://ophel.app/docs/changelog",

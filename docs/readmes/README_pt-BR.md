@@ -11,9 +11,9 @@
     Chega de se perder na rolagem infinita. Clarifique o contexto com tópicos em tempo real, construa seu sistema com pastas de conversas, refine a experiência com a biblioteca de prompts e deixe pensamentos brilhantes fluírem livremente em ordem.
   </p>
   
-  <p align="center" style="font-size: 12px; color: #555;">👇 Demo: De "Histórico de chat infinito" para "Documentos IA navegáveis"</p>
+  <sub>👇 Demo: De "Histórico de chat infinito" para "Documentos IA navegáveis"</sub>
 
-<img width="1280" height="720" alt="ophel-demo-pt-BR" src="https://github.com/user-attachments/assets/490daab5-c8a4-4b5c-8b51-f62c69b40727" />
+  <img width="1280" height="720" alt="ophel-demo-pt-BR" src="https://github.com/user-attachments/assets/490daab5-c8a4-4b5c-8b51-f62c69b40727" />
 
   <p>
     <strong><em>Tornando o chat de IA um fluxo de trabalho verdadeiramente organizável pela primeira vez</em></strong><br/>
@@ -41,7 +41,7 @@
     <a href="https://yuanbao.tencent.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/yuanbao.svg" alt="Yuanbao"/></a>
     <a href="https://ima.qq.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/ima.svg" alt="ima"/></a>
     <br />
-    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/Mais%20sites-Adaptadores%20de%20plugin%20·%20Plug%20%26%20Play-B8860B?style=flat" alt="Adaptadores de site plugin: mais sites, plug & play"/></a>
+    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/30%2B%20Plataformas-Adaptadores%20de%20plugin%20·%20Plug%20%26%20Play-B8860B?style=flat" alt="30+ plataformas de IA: adaptadores de site plugin, plug & play"/></a>
     <br/>
     <img src="https://img.shields.io/github/package-json/v/urzeye/ophel?color=blue" alt="Version">
     <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License"></a>
@@ -80,6 +80,8 @@
 
 > Ideal para aprendizado, pesquisa, análise de requisitos, discussões de código, criação de conteúdo — qualquer conversa com IA que precise de estrutura, ordem e reutilização.
 
+https://github.com/user-attachments/assets/02601133-f5da-4ae1-b957-f78c6c22cc04
+
 <table>
   <thead>
     <tr>
@@ -106,7 +108,7 @@
     </tr>
     <tr>
       <td>🧩 <a href="https://ophel.app/docs/enhancements/site-extensions">Adaptadores de site</a></td>
-      <td>Adaptadores integrados para 15 principais sites de IA; instale pacotes de adaptadores online em "Pacotes de site" para <strong>expandir o suporte a mais sites com hot-swap</strong>, com atualizações na nuvem que corrigem automaticamente os sites integrados</td>
+      <td>Suporta <strong>30+ plataformas de IA</strong> (16 principais sites integrados; instale pacotes de adaptadores online em "Pacotes de site" para <strong>expandir o suporte a mais sites com hot-swap</strong>), com atualizações na nuvem que corrigem automaticamente os sites integrados</td>
     </tr>
     <tr>
       <td>🔍 <a href="https://ophel.app/docs/features/global-search">Busca Global</a></td>
@@ -261,6 +263,14 @@
       <sub><b>**然</b></sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" valign="top" width="14.28%">
+      <a href="https://github.com/wren2023">
+        <img src="https://avatars.githubusercontent.com/u/137838667?v=4" width="84px;" alt="wren2023" /><br />
+        <sub><b>wren2023</b></sub>
+      </a>
+    </td>
+  </tr>
   </tbody>
 </table>
 
@@ -390,6 +400,7 @@ Nossa mais profunda gratidão às incríveis pessoas abaixo. Suas contribuiçõe
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/Piracola"><img src="https://avatars.githubusercontent.com/u/116626041?v=4&size=80" width="80" height="80" alt="Cola"/></a><br /><a href="https://github.com/Piracola"><sub><b>Cola</b></sub></a><br /><span title="Code">💻</span></td>
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/Silvertraces"><img src="https://avatars.githubusercontent.com/u/75523019?v=4&size=80" width="80" height="80" alt="Silvertraces"/></a><br /><a href="https://github.com/Silvertraces"><sub><b>Silvertraces</b></sub></a><br /><span title="Ideas, Planning, & Feedback">🤔</span></td>
       <td align="center" valign="top" width="12.5%"><a href="https://github.com/fgyuuang"><img src="https://avatars.githubusercontent.com/u/49341249?v=4&size=80" width="80" height="80" alt="lightning"/></a><br /><a href="https://github.com/fgyuuang"><sub><b>lightning</b></sub></a><br /><span title="Code">💻</span></td>
+      <td align="center" valign="top" width="12.5%"><a href="https://github.com/vuducmynh"><img src="https://avatars.githubusercontent.com/u/98868553?v=4&size=80" width="80" height="80" alt="Vũ Đức Minh"/></a><br /><a href="https://github.com/vuducmynh"><sub><b>Vũ Đức Minh</b></sub></a><br /><span title="Code">💻</span></td>
     </tr>
   </tbody>
 </table>
